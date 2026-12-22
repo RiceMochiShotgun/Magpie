@@ -10,24 +10,25 @@ How Magpie works today. Ideas live in [future-features.md](future-features.md). 
 | Real sites such as YouTube, including following playlists | **not tested yet** |
 | Windows | automatic tests pass; **not used by hand yet** |
 | Tags, covers, lyrics and cue points in Virtual DJ | **not tested yet** |
-| Hearing sound from the player | **not tested yet** |
+| Hearing sound from the player and the Editor | **not tested yet** |
 | Finding lyrics on LRCLIB | works |
-| BPM and moments on real songs, HEIC photos from a real phone | **not tested yet** |
+| BPM and cue points compared with real drops, HEIC photos from a real phone | **not tested yet** |
 
 ## Overview
 
-One window with a sidebar (27) that switches between Download, History, Editor and Tools (70). Tools holds Songs, Convert and PDF. In a narrow window the sidebar shrinks to icons.
+One window with a sidebar (27) that switches between Download, History, Editor, Information and Tools (70). Tools holds Convert and PDF. In a narrow window the sidebar shrinks to icons.
 
 The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. It can be installed (see Tools and updates) or run from a clone of the [repository](https://github.com/RiceMochiShotgun/Magpie): `start.sh` on Linux, `start.bat` on Windows. Code paths below are inside `src/magpie/`.
 
 | Files | Role |
 |---|---|
 | `main.py`, `app.py`, `updater.py` | start, window with sidebar and zoom, yt-dlp updates |
-| `download_page.py`, `history_page.py`, `editor_page.py`, `tools_page.py`, `songs_page.py`, `convert_page.py`, `pdf_page.py` | the screens |
+| `download_page.py`, `history_page.py`, `editor_page.py`, `information_page.py`, `tools_page.py`, `convert_page.py`, `pdf_page.py` | the screens |
 | `player.py`, `trim_bar.py`, `video_view.py`, `edit_panel.py`, `mark_table.py` | playing, trimming, cropping, speed and list controls |
 | `downloader.py`, `converter.py`, `editing.py`, `pdf.py`, `pictures.py` | the work behind Download, Convert, Editor, PDF and pictures |
-| `tags.py`, `lyrics.py`, `tempo.py` | tags and covers, lyrics, BPM |
-| `marks.py`, `moments.py`, `cues.py` | timed lines and parts, finding moments, Serato cue points |
+| `tags.py`, `video_tags.py`, `lyrics.py`, `tempo.py` | tags and covers, video details, lyrics, BPM |
+| `song_player.py`, `stretch.py` | playing songs in the Editor at any tempo without gaps |
+| `marks.py`, `cue_points.py`, `serato.py` | timed lines and parts, finding cue points, saving them the way Serato does |
 | `playlists.py`, `history_file.py` | remembered playlists, saved histories |
 | `files.py`, `ffmpeg.py` | safe names and renaming, running ffmpeg |
 | `jobs.py`, `task.py`, `work.py` | the queue shared by Download and Convert, other background work |
@@ -90,27 +91,33 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 
 **7. Show folder.** Each row can open its folder.
 
-**Open in.** Sends the selected files to the Editor, Songs or Convert.
+**Open in.** Sends the selected files to the Editor, Information or Convert.
 
-## Tools: Songs
+## Information
 
-Add songs with the button, by dropping them, or from History. It takes MP3, M4A, Opus, OGG, FLAC and MP4. The buttons act on the selected songs, or on all of them if none is selected. Results wait as unsaved changes until Save, which changes the songs themselves; Discard drops them.
+**85, 86. Songs and videos.** Add files with the button, by dropping them, or from History. The fields follow the kind of file, and files of both kinds selected together show only the fields they share. The buttons act on the selected files, or on all of them if none is selected. Results wait as unsaved changes until Save, which changes the files themselves; Discard drops them.
+
+| Kind | Files | Fields |
+|---|---|---|
+| Songs | MP3, M4A, Opus, OGG, FLAC | artist, title, album, year, genre, BPM, cover, and lyrics |
+| Videos | MP4, MKV, WebM | creator, title, year, genre, description, and a cover for MP4 |
 
 **61. Find BPM.** Listens to the first two and a half minutes, without the internet, and gives a tempo between 60 and 200. It was exact on 18 of 22 computer-made loops and gave half or double on the other 4. The result is rounded down to a whole number, except that a measurement within 0.08 of the next one counts as that one (75). Half, Double, tapping along and typing fix a wrong result.
 
 **34. Find lyrics.** Looks up timed lyrics on [LRCLIB](https://lrclib.net) and saves a `.lrc` with the song's name. It sends only the artist and title, needs an artist, and accepts lyrics only if their length is within 3 seconds of the song's. Songs that already have lyrics are skipped.
 
-**37. Tag editor.** Edits artist, title, album, year, genre, BPM and cover, for one song or the same field of many at once.
+**37. Tag editor.** Edits the fields above, for one file or the same field of many at once.
 
 ## Editor
 
-**62. Video and song editor.** Opens one file at a time. Results are saved next to it as new files. Only two things are written to the original song: a default BPM typed by hand, and the cue points of moments. The Editor has three parts.
+**62. Video and song editor.** Opens one file at a time. Results are saved next to it as new files. Only two things are written to the original song: a default BPM typed by hand, and the cue points. The Editor has three parts: Edit, Split, and Subtitles or Lyrics. The spacebar plays and pauses (88), except while typing.
 
 ### Edit
 
-- **Trim:** drag the two handles, or press "Start here" and "End here" while playing.
+- **Trim (84):** drag the two handles, which snap to a cue point that is very close, or press "Start here" and "End here" while playing.
 - **Speed and tempo (64):** videos from 0.25x to 3x, songs from 50% to 200% without changing the pitch. The slider moves freely and snaps near every 0.25 step. "Back to 100%" (74) resets the tempo of a song and nothing else.
-- **BPM:** typing a BPM changes the tempo to reach it.
+- **Smooth tempo (77):** songs keep playing without a gap while the tempo changes.
+- **BPM (78):** typing a BPM changes the tempo to reach it. Scrolling over the field glides there and settles on a whole number.
 - **Default BPM (76):** the song's own BPM at 100%. Magpie fills it in and rounds down. "Default" lets the user type another, decimals included. That leaves the speed alone and is saved in the song's tags right away. An extra tag, `chosenbpm`, marks typed decimals so they survive reopening, also in M4A, which can only hold whole BPMs.
 - **Volume (63):** 0% to 125%. Above 100% a limiter prevents distortion.
 - **Crop and rotate, videos only:** free, 16:9, 9:16, 4:3 or 1:1, and quarter turns.
@@ -129,9 +136,19 @@ Edited songs keep their tags and cover, and the `.lrc` timing follows. The BPM t
 
 **67. Lyrics from a video.** A video's own subtitles are loaded automatically, and "Save as lyrics" turns them into a `.lrc`.
 
-**66. Find moments.** Finds drops and other big changes in a song, at least 16 beats apart and on the beat, and adds a line at each, named 1, 2, 3. The names can be changed. Existing lyrics stay, and "Remove moments" takes out only the moments.
+### Cue points
 
-**72. Cue points.** In MP3 files, up to 8 moments are also saved as Serato cue points, the biggest changes first. Cues that were already there are kept. Virtual DJ needs its option `getCuesFromTags` set to "Always" to import them.
+Songs only, shown both in Edit and in Lyrics.
+
+**66, 79, 80. Find cue points.** Marks drops and other big changes, at least 16 beats apart. Magpie compares the sound in 8 pitch ranges before and after each beat, and prefers places where 16-beat phrases start. The beats come from the default BPM and follow small drift. Each cue point is a lyric line numbered 1, 2, 3, which can be renamed. Existing lyrics stay.
+
+**87. Silent end.** When only silence follows until the end, for at least half a second, that cue point is named "Silence".
+
+**81. Fewer or more.** A slider keeps the most important cue points, up to all of them. It starts with the clear ones. Cue points that were moved or renamed, and "Silence", always stay.
+
+**82, 83. Drag and play.** Dragging a cue point snaps it to the beat. Clicking one, or very close to it, plays from exactly there.
+
+**72. Saving.** "Save cue points" writes them into the `.lrc`, and in MP3 files also as Serato cue points, up to 8, the most important first. Cues that other programs put there are kept. Edited copies carry their cue points along. Virtual DJ needs its option `getCuesFromTags` set to "Always" to import them.
 
 ## Tools: Convert
 
@@ -172,7 +189,7 @@ Everything else works offline.
 
 ## Tools and updates
 
-**23. Installers.** A Windows `.exe`, which needs no administrator, and a Debian `.deb`, both published on the repository's releases page. Python, ffmpeg and Deno are inside. The Windows one isn't signed, so Windows warns about an unknown publisher.
+**23. Installers.** A Windows `.exe`, which needs no administrator, and a Debian `.deb`, both built and attached to each release on the repository's releases page. The first release isn't published yet. Python, ffmpeg and Deno are inside. The Windows one isn't signed, so Windows warns about an unknown publisher.
 
 **9. Tools set up automatically.** ffmpeg and Deno, the JavaScript runtime, install with the app. ffprobe is not included; the tests so far didn't need it.
 

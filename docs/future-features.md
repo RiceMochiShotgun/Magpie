@@ -8,66 +8,19 @@ What Magpie may get next. When a feature ships, it moves to [implemented-feature
 
 ## Still to check
 
-Everything agreed so far, apart from "Building now" and "Later", is built and described in [implemented-features.md](implemented-features.md). It still needs these checks:
+Everything agreed so far, apart from "Later", is built and described in [implemented-features.md](implemented-features.md). It still needs these checks:
 
 - [ ] Download a video, a song and a playlist from YouTube and other real sites.
 - [ ] Try every feature by hand on Windows; the automatic tests pass there.
 - [ ] See the messages for private, region-locked, sign-in and bot-check errors on real links.
 - [ ] Follow a real playlist and check it again after it changed.
-- [ ] Load a song with tags, cover and lyrics into Virtual DJ, and an MP3 with moments, with `getCuesFromTags` set to "Always".
-- [ ] Find moments in a few real songs and compare them with the drops you hear.
+- [ ] Load a song with tags, cover and lyrics into Virtual DJ, and an MP3 with cue points, with `getCuesFromTags` set to "Always".
+- [ ] Find cue points in a few real songs and compare them with the drops you hear.
+- [ ] Change the BPM of a playing song, by typing and by scrolling, and listen for gaps or strange sounds.
 - [ ] Install Magpie with the Windows and Debian installers.
 - [ ] Listen to a song and watch a video in the player and the editor.
 - [ ] Find the BPM of a few real songs whose tempo is known, and see whether Virtual DJ keeps it.
 - [ ] Convert HEIC photos from a real phone.
-
-## Building now
-
-man's tweaks from 2026-12-22, 12:19 UTC.
-
-### Tempo in the Editor
-
-| # | Feature | Done when | Status |
-|---|---|---|---|
-| 77 | Smooth tempo changes | Changing the BPM of a playing song never makes it go silent | agreed |
-| 78 | Scroll to change the BPM | Scrolling over the BPM field changes it smoothly, with decimals on the way, and lands on a whole number when scrolling stops | agreed |
-| 88 | Spacebar plays and pauses | Works for songs and videos in the Editor, except while typing in a text field | agreed |
-
-### Cue points
-
-| # | Feature | Done when | Status |
-|---|---|---|---|
-| 79 | New name for moments | They are called cue points everywhere; Claude's pick, because Virtual DJ uses that name and they are saved as such | agreed |
-| 80 | More accurate cue points | Listening more closely to the pitch ranges that matter finds more real changes and fewer false ones | agreed |
-| 81 | Fewer or more | A slider sets how many cue points are kept; the most important ones stay longest, and the maximum shows all | agreed |
-| 87 | Name the silent end | When only silence follows until the end of the song, the cue point there is named "Silence" instead of a number | agreed |
-| 82 | Drag a cue point | Holding the mouse button drags it, and it snaps to the beat | agreed |
-| 83 | Play from a cue point | Clicking one, or very close to it, starts playing exactly there | agreed |
-| 84 | Trim to a cue point | The trim handles snap to a cue point when they are very close | agreed |
-
-### Information
-
-| # | Feature | Done when | Status |
-|---|---|---|---|
-| 85 | Information screen | Songs moves out of Tools, gets its own place in the sidebar and is called Information | agreed |
-| 86 | Information for videos | Videos can be edited there too; the fields follow the kind of file, so songs show BPM and lyrics and videos don't | agreed |
-
-### Suggested details
-
-Claude's suggestions, open to change:
-
-- **Slider:** a cue point that was renamed, moved or added by hand always stays.
-- **Click or drag:** a short click plays, and moving the mouse while holding drags.
-- **Videos:** title, creator, year, genre, description and cover, for MP4 files. When songs and videos are selected together, only the fields they share are shown.
-
-### Technical findings
-
-Checked on 2026-12-22.
-
-- **Smooth tempo:** the Editor changes the speed of Qt's player, which is the likely cause of the silence. An experiment that stretches the sound itself in blocks of 20 ms, with numpy, kept a test tone at an even volume and pitch while the speed changed all the time. It used under 1% of the time the sound lasts. It hasn't been tried with music or a real sound output.
-- **Cue point accuracy:** 100 made-up songs with drum fills, vocals and rising noise were tested, 60 of them only for checking the result. Today's method finds 72% of the changes, and 65% of its cue points are right. Letting the clearest changes vote on where 16-beat phrases start, and preferring places on that pattern, gives 93% and 88%. All changes in these songs fall on such phrases, so real songs will gain less.
-- **Bass:** counting the bass and kick range double helps today's method (79% and 73%), but adds nothing once phrases are used.
-- **Live recordings:** a fixed tempo slowly drifts away from drums played by people, so cue points late in such songs can miss the beat.
 
 ## Later
 
