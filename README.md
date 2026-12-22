@@ -5,6 +5,7 @@ Paste links or whole playlists into a queue and save them as MP4, MP3, M4A or Op
 ## Install
 
 1. Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+   On Debian, also run `sudo apt install libva2 libva-drm2 libva-x11-2 libxcb-cursor0`, which the player and window need. Most desktops already have them.
 2. Run `git clone https://github.com/RiceMochiShotgun/Magpie.git`
 3. Start `start.sh` on Linux or `start.bat` on Windows. The first start downloads everything else, including Python, ffmpeg and Deno.
 
