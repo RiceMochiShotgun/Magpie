@@ -1,0 +1,62 @@
+name: Installers
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [installers]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.system }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Install what Qt and the build need
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: if (!(Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - run: uv run packaging/build.py
+      - name: Install and try it on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./dist/Magpie-Debian.deb
+          /opt/magpie/bin/python3 -I packaging/check_app.py
+      - name: Install and try it on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $setup = Start-Process dist\Magpie-Windows.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($setup.ExitCode) { exit $setup.ExitCode }
+          $app = "$env:LOCALAPPDATA\Programs\Magpie"
+          if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Magpie.lnk")) { throw "No shortcut" }
+          & "$app\python.exe" -I packaging\check_app.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.system }}
+          path: dist/Magpie-*
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" Magpie-* --repo "$GITHUB_REPOSITORY" --title "Magpie ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

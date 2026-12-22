@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Magpie
+Comment=Download, edit, tag and convert videos and music
+Exec=magpie
+Icon=magpie
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;
+StartupWMClass=magpie

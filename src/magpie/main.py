@@ -1,3 +1,4 @@
+import ctypes
 import sys
 from pathlib import Path
 
@@ -9,6 +10,9 @@ from magpie.updater import use_newest_yt_dlp
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        # Without this, the taskbar shows Python instead of Magpie.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Magpie")
     application = QApplication(sys.argv)
     application.setApplicationName("magpie")
     application.setApplicationDisplayName("Magpie")
