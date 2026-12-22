@@ -6,8 +6,8 @@ from threading import Event
 
 from magpie.ffmpeg import length_in_seconds, read_details, run_ffmpeg
 from magpie.files import move_to_folder, unfinished_folder
-from magpie.pictures import save_picture
-from magpie.work import Cancelled, Progress
+from magpie.pictures import ORIGINAL_SIZE, PictureSize, save_picture
+from magpie.work import Cancelled, Failed, Progress
 
 
 class Kind(StrEnum):
@@ -19,7 +19,7 @@ class Kind(StrEnum):
 
 MUSIC_TARGETS = ("MP3", "M4A", "Opus", "OGG", "FLAC", "WAV")
 TARGETS = {
-    Kind.VIDEO: ("MP4", "MKV", "MOV", "WebM", "GIF", *MUSIC_TARGETS),
+    Kind.VIDEO: ("MP4", "GIF", "MKV", "MOV", "WebM", *MUSIC_TARGETS, "SRT", "LRC"),
     Kind.MUSIC: MUSIC_TARGETS,
     Kind.PICTURE: ("JPG", "PNG", "WebP", "HEIC", "AVIF", "TIFF", "BMP"),
     Kind.SUBTITLES: ("SRT", "VTT", "LRC"),
@@ -38,6 +38,9 @@ MUSIC_CODECS = {
     "FLAC": ["flac"],
     "WAV": ["pcm_s16le"],
 }
+GIF_PICTURE = (
+    "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"
+)
 FORMATS_WITH_COVERS = ("MP3", "M4A", "FLAC")
 
 
@@ -47,12 +50,16 @@ def kind_of(file: Path) -> Kind | None:
 
 
 def convert(
-    source: Path, target: str, on_progress: Callable[[Progress], None], cancelled: Event
+    source: Path,
+    target: str,
+    on_progress: Callable[[Progress], None],
+    cancelled: Event,
+    picture_size: PictureSize = ORIGINAL_SIZE,
 ) -> Path:
     with unfinished_folder(source.parent) as unfinished:
         result = Path(unfinished) / f"{source.stem}.{target.lower()}"
         if kind_of(source) is Kind.PICTURE:
-            save_picture(source, result)
+            save_picture(source, result, picture_size)
         else:
             convert_media(source, target, result, on_progress, cancelled)
         if cancelled.is_set():
@@ -79,14 +86,15 @@ def output_options(source: Path, target: str, details: str) -> list[str]:
             options += ["-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
         return options
     if target == "GIF":
-        smooth_colours = "split[a][b];[a]palettegen[p];[b][p]paletteuse"
-        return ["-an", "-vf", f"fps=12,scale='min(480,iw)':-2:flags=lanczos,{smooth_colours}"]
+        return ["-an", "-vf", GIF_PICTURE]
     if target == "WebM":
         fast_vp9 = ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1"]
         fast_vp9 += ["-deadline", "realtime", "-cpu-used", "5"]
         return [*first_streams(), *fast_vp9, "-c:a", "libopus"]
     if target in TARGETS[Kind.SUBTITLES]:
-        return []
+        if "Subtitle: " not in details:
+            raise Failed("This video has no subtitles.")
+        return ["-map", "0:s:0"]
     # Copying streams that already fit is instant and loses no quality.
     video = (
         ["copy"] if "Video: h264" in details else ["libx264", "-crf", "20", "-preset", "veryfast"]

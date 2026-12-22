@@ -55,6 +55,13 @@ class Media:
     thumbnail_url: str | None = None
     # Set when several items share one page and have no link of their own.
     position_on_page: int | None = None
+    # The site and its own ID, which stay the same when a title changes.
+    site_id: str | None = None
+    playlist_title: str | None = None
+
+    @property
+    def key(self) -> str:
+        return self.site_id or f"{self.url} {self.position_on_page or ''}".strip()
 
 
 @dataclass(frozen=True)
@@ -105,11 +112,20 @@ def find_media(url: str, whole_playlist: bool = False) -> list[Media]:
     ]
     if not found:
         raise Failed("Nothing to download at that link.")
-    return found
+    title = info.get("title") or url
+    return [replace(media, playlist_title=title) for media in found]
 
 
 def describe_media(info: dict[str, Any], url: str, position: int | None = None) -> Media:
-    return Media(url, info.get("title"), info.get("duration"), pick_thumbnail(info), position)
+    site, item = info.get("extractor_key") or info.get("ie_key"), info.get("id")
+    return Media(
+        url,
+        info.get("title"),
+        info.get("duration"),
+        pick_thumbnail(info),
+        position,
+        f"{site.lower()} {item}" if site and item else None,
+    )
 
 
 def pick_thumbnail(info: dict[str, Any]) -> str | None:
@@ -139,14 +155,17 @@ def download(
     folder: Path,
     on_progress: Callable[[Progress], None],
     cancelled: Event,
+    speed_limit: int | None = None,
 ) -> SavedFile:
     try:
-        return try_download(media, choices, folder, on_progress, cancelled)
+        return try_download(media, choices, folder, on_progress, cancelled, speed_limit)
     except Failed as error:
         # Sites often refuse subtitles while the download itself still works.
         if choices.subtitles and "subtitles" in str(error):
             without_subtitles = replace(choices, subtitles=False)
-            return try_download(media, without_subtitles, folder, on_progress, cancelled)
+            return try_download(
+                media, without_subtitles, folder, on_progress, cancelled, speed_limit
+            )
         raise
     except DownloadCancelled as error:
         raise Cancelled from error
@@ -158,6 +177,7 @@ def try_download(
     folder: Path,
     on_progress: Callable[[Progress], None],
     cancelled: Event,
+    speed_limit: int | None = None,
 ) -> SavedFile:
     finished_files: list[str] = []
 
@@ -182,6 +202,7 @@ def try_download(
             "paths": {"home": unfinished},
             "outtmpl": "%(title).150B.%(ext)s",
             "windowsfilenames": True,
+            "ratelimit": speed_limit,
             "writethumbnail": True,
             "writesubtitles": choices.subtitles,
             "subtitleslangs": ["all", "-live_chat"],
@@ -237,7 +258,7 @@ def finishing_steps(ydl: YoutubeDL, choices: Choices) -> list[PostProcessor]:
         convert = FFmpegExtractAudioPP(ydl, choices.format.lower(), "0")
         # Virtual DJ shows lyrics from an .lrc file that has the same name as the song.
         subtitles = optional(FFmpegSubtitlesConvertorPP)(ydl, LYRICS.removeprefix("."))
-    tags = optional(FFmpegMetadataPP)(ydl, add_chapters=False)
+    tags = optional(FFmpegMetadataPP)(ydl)
     cover = optional(EmbedThumbnailPP)(ydl)
     return [convert, *([subtitles] if choices.subtitles else []), tags, cover]
 

@@ -1,7 +1,10 @@
 import base64
+import math
 from pathlib import Path
 
 import mutagen
+from mutagen.easyid3 import EasyID3
+from mutagen.easymp4 import EasyMP4Tags
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, PictureType
 from mutagen.mp3 import MP3
@@ -13,6 +16,12 @@ NAME_TAGS = ("artist", "title")
 EDITABLE_TAGS = (*NAME_TAGS, "album", "date", "genre", "bpm")
 SUFFIXES = (".mp3", ".m4a", ".opus", ".ogg", ".flac", ".mp4")
 OGG_PICTURE = "metadata_block_picture"
+# Magpie rounds a BPM itself, so one with decimals was chosen by someone. This tag remembers that.
+CHOSEN_BPM = "chosenbpm"
+MEASURING_ERROR = 0.08
+
+EasyID3.RegisterTXXXKey(CHOSEN_BPM, CHOSEN_BPM)
+EasyMP4Tags.RegisterFreeformKey(CHOSEN_BPM, CHOSEN_BPM)
 
 
 def split_artist(name: str) -> tuple[str, str] | None:
@@ -33,11 +42,15 @@ def read_tags(file: Path, names: tuple[str, ...] = EDITABLE_TAGS) -> Tags:
 
 def write_tags(file: Path, changes: Tags) -> None:
     tags = open_file(file, easy=True)
+    if "bpm" in changes:
+        bpm = changes["bpm"]
+        changes = changes | {CHOSEN_BPM: bpm if bpm and "." in bpm[0] else []}
+        # MP4 files can only hold a whole BPM.
+        if bpm and isinstance(tags, MP4):
+            changes["bpm"] = [str(round(float(bpm[0])))]
     for name, values in changes.items():
         if values:
-            is_mp4 = isinstance(tags, MP4)
-            # MP4 files can only hold a whole BPM.
-            tags[name] = [str(round(float(values[0])))] if is_mp4 and name == "bpm" else values
+            tags[name] = values
         elif name in tags:
             del tags[name]
     tags.save()
@@ -48,6 +61,22 @@ def read_bpm(tags: Tags) -> float | None:
         return float(tags["bpm"][0]) or None
     except (IndexError, ValueError):
         return None
+
+
+def read_default_bpm(file: Path) -> float | None:
+    """The BPM of a song at normal speed: whole, unless someone chose one with decimals."""
+    tags = read_tags(file, ("bpm", CHOSEN_BPM))
+    bpm = read_bpm(tags)
+    chosen = read_bpm({"bpm": tags[CHOSEN_BPM]})
+    # Another app may have changed the BPM since.
+    if bpm and chosen and bpm in (chosen, round(chosen)):
+        return chosen
+    return whole_bpm(bpm) if bpm else None
+
+
+def whole_bpm(bpm: float) -> float:
+    """Rounds down, except when only a measuring error keeps it from the next whole number."""
+    return float(math.floor(bpm + MEASURING_ERROR))
 
 
 def bpm_text(bpm: float) -> str:
@@ -65,6 +94,11 @@ def read_cover(file: Path) -> bytes | None:
     else:
         pictures = [Picture(base64.b64decode(text)).data for text in song.get(OGG_PICTURE) or []]
     return pictures[0] if pictures else None
+
+
+def copy_cover(source: Path, result: Path) -> None:
+    if cover := read_cover(source):
+        write_cover(result, cover)
 
 
 def write_cover(file: Path, jpeg: bytes) -> None:

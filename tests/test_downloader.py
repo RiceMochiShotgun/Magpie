@@ -1,10 +1,8 @@
 import re
 import subprocess
-from collections.abc import Iterator
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event
+from time import monotonic
 
 import imageio_ffmpeg
 import pytest
@@ -26,47 +24,6 @@ from magpie.downloader import (
 from magpie.work import Cancelled, Failed, Progress
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
-
-
-class QuietHandler(SimpleHTTPRequestHandler):
-    def log_message(self, *args: object) -> None: ...
-
-
-@pytest.fixture(scope="session")
-def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    root = tmp_path_factory.mktemp("site")
-    make_media = [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3"]
-    make_media += ["-f", "lavfi", "-i", "sine=duration=3", "-pix_fmt", "yuv420p"]
-    for name in ("clip.mp4", "clip.mkv", "stream.m3u8"):
-        subprocess.run([*make_media, str(root / name)], check=True)
-    (root / "one.html").write_text('<title>One</title><video src="clip.mp4"></video>')
-    (root / "two.html").write_text(
-        '<title>Two</title><video src="clip.mp4"></video><video src="clip.mkv"></video>'
-    )
-    make_cover = [FFMPEG, "-loglevel", "error", "-i", str(root / "clip.mp4"), "-frames:v", "1"]
-    for name in ("cover.jpg", "cover.webp"):
-        subprocess.run([*make_cover, str(root / name)], check=True)
-    (root / "broken.jpg").write_bytes(b"not a picture")
-    (root / "covered.html").write_text(
-        '<title>Covered</title><video src="clip.mp4" poster="cover.webp"></video>'
-    )
-    (root / "broken.html").write_text(
-        '<title>Broken cover</title><video src="clip.mp4" poster="broken.jpg"></video>'
-    )
-    (root / "song.vtt").write_text(
-        "WEBVTT\n\n00:00.500 --> 00:01.500\nFirst line\n\n00:01.500 --> 00:02.500\nSecond line\n"
-    )
-    for page, subtitle_file in (("song", "song.vtt"), ("lost", "missing.vtt")):
-        (root / f"{page}.html").write_text(
-            f'<title>Some Artist - {page}</title><video src="clip.mp4">'
-            f'<track kind="subtitles" srclang="en" src="{subtitle_file}"></video>'
-        )
-    (root / "plain.html").write_text("<title>Nothing here</title>")
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=root))
-    Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
 
 
 @pytest.fixture
@@ -255,3 +212,17 @@ def test_artist_and_title_are_worked_out(info: dict, expected: tuple[str, str]) 
 )
 def test_subtitle_language(original: str | None, chosen: str) -> None:
     assert pick_language(["fr", "es-419", "en-GB"], original) == chosen
+
+
+def test_speed_limit_is_kept(site: str, folder: Path) -> None:
+    [media] = find_media(f"{site}/large.mkv")
+    started = monotonic()
+    download(media, Choices(Format.MP4), folder, lambda _: None, Event(), speed_limit=500_000)
+    assert monotonic() - started > 1.5
+
+
+def test_items_are_recognised_by_their_site_and_id(site: str) -> None:
+    first, second = find_media(f"{site}/two.html")
+    assert first.key != second.key
+    assert first.playlist_title == "Two"
+    assert [media.key for media in find_media(f"{site}/two.html")] == [first.key, second.key]

@@ -1,6 +1,8 @@
 from pathlib import Path
+from threading import Event
+from zipfile import ZipFile
 
-from magpie.files import SavedFile, safe_name
+from magpie.files import SavedFile, pack_files, safe_name
 
 
 def song(folder: Path, name: str) -> SavedFile:
@@ -43,3 +45,13 @@ def test_empty_or_unchanged_names_do_nothing(tmp_path: Path) -> None:
 def test_names_work_on_windows() -> None:
     assert safe_name('AC/DC: "Live"? ') == "AC_DC_ _Live__"
     assert safe_name("Wait for it...") == "Wait for it"
+
+
+def test_packing_keeps_lyrics_and_equal_names_apart(tmp_path: Path) -> None:
+    (tmp_path / "other").mkdir()
+    files = [song(tmp_path, "one").path, song(tmp_path / "other", "one").path]
+    result = pack_files(files, tmp_path / "all.zip", lambda _: None, Event())
+    with ZipFile(result) as archive:
+        packed = sorted(archive.namelist())
+    assert packed == ["one (2).lrc", "one (2).mp3", "one.lrc", "one.mp3"]
+    assert not list(tmp_path.glob(".unfinished-*"))

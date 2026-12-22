@@ -24,6 +24,7 @@ from magpie.tags import (
     read_seconds,
     read_tags,
     split_artist,
+    whole_bpm,
     write_cover,
     write_tags,
 )
@@ -137,7 +138,7 @@ class TagPanel(QFrame):
         self.title = plain_label(name="title")
         self.done = push_button("", "quiet", "remove", "Close")
         self.fields = {name: QLineEdit() for name in LABELS}
-        number = QRegularExpression(r"\d{1,3}(\.\d{0,2})?")
+        number = QRegularExpression(r"\d{1,3}(\.\d?)?")
         self.fields["bpm"].setValidator(QRegularExpressionValidator(number))
         self.half = push_button("Half")
         self.double = push_button("Double")
@@ -488,7 +489,7 @@ def look_through(
 
 
 def look_for_bpm(song: Song) -> float:
-    return float(find_tempo(song.file.path))
+    return whole_bpm(find_tempo(song.file.path))
 
 
 def look_for_lyrics(song: Song) -> str:

@@ -100,6 +100,15 @@ QCheckBox::indicator:checked {{
     background: {ACCENT}; image: url({(ICONS / "check.svg").as_posix()});
 }}
 QListView {{ background: transparent; border: none; }}
+QTableWidget {{ background: transparent; border: none; }}
+QTableWidget::item {{ padding: 0 {px(8)}px; }}
+QTableWidget::item:selected {{ background: {SURFACE_SELECTED}; color: {TEXT}; }}
+QTableWidget QLineEdit {{
+    min-height: 0; border-radius: {px(6)}px; padding: 0 {px(6)}px; background: {BACKGROUND};
+}}
+QPushButton[look="tab"] {{ background: transparent; color: {MUTED}; min-height: {px(34)}px; }}
+QPushButton[look="tab"]:hover, QPushButton[look="tab"]:focus {{ color: {TEXT}; }}
+QPushButton[look="tab"]:checked {{ background: {SURFACE_HOVER}; color: {ACCENT}; }}
 QFrame#panel {{ background: {SURFACE}; border-radius: {px(12)}px; }}
 QFrame#panel QLabel#title {{ color: {TEXT}; }}
 QFrame#panel QLineEdit {{ background: {BACKGROUND}; }}

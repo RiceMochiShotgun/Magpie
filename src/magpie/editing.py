@@ -1,20 +1,34 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
 
 import numpy as np
 
-from magpie.converter import MUSIC_CODECS, Kind, kind_of
+from magpie.converter import GIF_PICTURE, MUSIC_CODECS, Kind, kind_of, output_options
 from magpie.ffmpeg import length_in_seconds, read_details, read_sound, run_ffmpeg
-from magpie.files import SavedFile, move_to_folder, unfinished_folder
+from magpie.files import SavedFile, move_to_folder, safe_name, unfinished_folder, unused_name
 from magpie.lyrics import retime
-from magpie.tags import SUFFIXES, bpm_text, read_bpm, read_cover, read_tags, write_cover, write_tags
+from magpie.marks import Mark, as_srt
+from magpie.tags import (
+    EDITABLE_TAGS,
+    SUFFIXES,
+    Tags,
+    bpm_text,
+    copy_cover,
+    read_bpm,
+    read_tags,
+    split_artist,
+    write_tags,
+)
 from magpie.work import Cancelled, Failed, Progress
 
+VIDEO_TARGETS = ("MP4", "GIF", "MP3", "M4A")
 WAVE_SAMPLE_RATE = 2000
 SLOWEST_ATEMPO = 0.5
 TURNS = {1: ["transpose=clock"], 2: ["hflip", "vflip"], 3: ["transpose=cclock"]}
+
+Report = Callable[[Progress], None]
 
 
 @dataclass(frozen=True)
@@ -32,6 +46,8 @@ class Edit:
     start: float
     end: float
     speed: float = 1
+    volume: float = 1
+    bpm: float | None = None
     crop: Crop = Crop()
     quarter_turns: int = 0
 
@@ -40,82 +56,194 @@ class Edit:
         return (self.end - self.start) / self.speed
 
 
-def save_edit(
-    source: Path, edit: Edit, on_progress: Callable[[Progress], None], cancelled: Event
+@dataclass(frozen=True)
+class Part:
+    name: str
+    start: float
+    end: float
+
+
+def save_edit(source: Path, edit: Edit, target: str, report: Report, cancelled: Event) -> Path:
+    name = f"{source.stem} (edited)"
+    tags = source_tags(source)
+    if bpm := edit.bpm or read_bpm(tags):
+        tags["bpm"] = [bpm_text(bpm * edit.speed)]
+    return save_piece(source, edit, target, name, tags, source.parent, report, cancelled)
+
+
+def save_parts(
+    source: Path, edit: Edit, parts: list[Part], target: str, report: Report, cancelled: Event
+) -> Path:
+    """Saves every part as its own file in a new folder."""
+    folder = source.parent / unused_name(source.parent, f"{source.stem} parts", "")
+    album = source_tags(source)
+    for number, part in enumerate(parts, start=1):
+
+        def report_all(progress: Progress, done: int = number - 1) -> None:
+            stage = f"Saving {done + 1} of {len(parts)}"
+            report(Progress(stage, (done + (progress.fraction or 0)) / len(parts)))
+
+        is_song = target in MUSIC_CODECS
+        name = f"{source.stem} - {part.name}" if part.name.isdigit() else part.name
+        if not is_song and not part.name.isdigit():
+            name = f"{number:02} {name}"
+        tags = part_tags(part, number, len(parts), album, source.stem) if is_song else {}
+        piece = replace(edit, start=part.start, end=part.end)
+        save_piece(source, piece, target, name, tags, folder, report_all, cancelled)
+    return folder
+
+
+def part_tags(part: Part, number: int, count: int, album: Tags, album_name: str) -> Tags:
+    artist, title = split_artist(part.name) or ("", part.name)
+    return {
+        **album,
+        "artist": [artist] if artist else album["artist"],
+        "title": [title],
+        "album": album["title"] or [album_name],
+        "tracknumber": [f"{number}/{count}"],
+        # Songs on an album rarely share one tempo.
+        "bpm": [],
+    }
+
+
+def source_tags(source: Path) -> Tags:
+    has_tags = source.suffix.lower() in SUFFIXES
+    return read_tags(source) if has_tags else {name: [] for name in EDITABLE_TAGS}
+
+
+def save_piece(
+    source: Path,
+    edit: Edit,
+    target: str,
+    name: str,
+    tags: Tags,
+    folder: Path,
+    report: Report,
+    cancelled: Event,
 ) -> Path:
     if edit.end <= edit.start:
         raise Failed("The end has to come after the start.")
     details = read_details(source)
-    is_video = kind_of(source) is Kind.VIDEO
-    suffix = ".mp4" if is_video else song_suffix(source)
-    options = video_options(edit, details) if is_video else song_options(edit, source, details)
-    with unfinished_folder(source.parent) as unfinished:
-        result = Path(unfinished) / f"{source.stem} (edited){suffix}"
+    options = output_for(edit, source, target, details)
+    with unfinished_folder(folder) as unfinished:
+        result = Path(unfinished) / f"{safe_name(name) or source.stem}.{target.lower()}"
         cut = ["-ss", f"{edit.start:.3f}", "-t", f"{edit.end - edit.start:.3f}", "-i", str(source)]
-        run_ffmpeg([*cut, *options, str(result)], edit.seconds, on_progress, cancelled, "Saving")
-        if not is_video:
-            keep_song_details(source, result, edit.speed)
+        # The chapters of the original wouldn't fit the new length.
+        arguments = [*cut, *options, "-map_chapters", "-1", str(result)]
+        run_ffmpeg(arguments, edit.seconds, report, cancelled, "Saving")
+        if result.suffix in SUFFIXES:
+            write_tags(result, tags)
+            if source.suffix.lower() in SUFFIXES:
+                copy_cover(source, result)
         if cancelled.is_set():
             raise Cancelled
-        saved = move_to_folder(result, source.parent)
-    lyrics, new_lyrics = SavedFile(source).lyrics, SavedFile(saved).lyrics
-    if not is_video and lyrics.exists() and not new_lyrics.exists():
-        words = lyrics.read_text(encoding="utf-8", errors="replace")
-        fitted = retime(words, edit.start, edit.end, edit.speed)
-        new_lyrics.write_text(fitted, encoding="utf-8")
+        saved = move_to_folder(result, folder)
+    keep_lyrics(source, saved, edit)
     return saved
 
 
-def song_suffix(source: Path) -> str:
-    known = [f".{name.lower()}" for name in MUSIC_CODECS]
-    return source.suffix.lower() if source.suffix.lower() in known else ".mp3"
+def keep_lyrics(source: Path, saved: Path, edit: Edit) -> None:
+    lyrics, new_lyrics = SavedFile(source).lyrics, SavedFile(saved).lyrics
+    is_song = kind_of(saved) is Kind.MUSIC
+    if is_song and lyrics.exists() and not new_lyrics.exists():
+        words = lyrics.read_text(encoding="utf-8", errors="replace")
+        fitted = retime(words, edit.start, edit.end, edit.speed)
+        new_lyrics.write_text(fitted, encoding="utf-8")
 
 
-def song_options(edit: Edit, source: Path, details: str) -> list[str]:
+def target_for_song(source: Path) -> str:
+    known = {name.lower(): name for name in MUSIC_CODECS}
+    return known.get(source.suffix.lower().removeprefix("."), "MP3")
+
+
+def output_for(edit: Edit, source: Path, target: str, details: str) -> list[str]:
+    if target in MUSIC_CODECS:
+        return song_options(edit, source, target)
+    if target == "GIF":
+        return ["-an", "-vf", ",".join([*picture_steps(edit), GIF_PICTURE])]
+    return video_options(edit, details)
+
+
+def song_options(edit: Edit, source: Path, target: str) -> list[str]:
     options = ["-map", "0:a:0", "-map_metadata", "0"]
-    suffix = song_suffix(source)
-    if edit.speed == 1 and suffix == source.suffix.lower() and suffix != ".flac":
+    keeps_format = source.suffix.lower() == f".{target.lower()}" and target != "FLAC"
+    steps = volume_steps(edit.volume)
+    if edit.speed != 1:
+        steps.insert(0, f"rubberband=tempo={edit.speed}:pitchq=quality")
+    if keeps_format and not steps:
         # Copying is instant and loses no quality.
         return [*options, "-c:a", "copy"]
-    codec = next(codec for name, codec in MUSIC_CODECS.items() if f".{name.lower()}" == suffix)
-    tempo = [] if edit.speed == 1 else ["-af", f"rubberband=tempo={edit.speed}:pitchq=quality"]
-    return [*options, *tempo, "-c:a", *codec]
-
-
-def keep_song_details(source: Path, result: Path, speed: float) -> None:
-    if source.suffix.lower() not in SUFFIXES or result.suffix not in SUFFIXES:
-        return
-    tags = read_tags(source)
-    if bpm := read_bpm(tags):
-        tags["bpm"] = [bpm_text(bpm * speed)]
-    write_tags(result, tags)
-    if cover := read_cover(source):
-        write_cover(result, cover)
+    return [*options, *sound_filter(steps), "-c:a", *MUSIC_CODECS[target]]
 
 
 def video_options(edit: Edit, details: str) -> list[str]:
+    options = ["-map", "0:v:0", "-map", "0:a:0?", "-vf", ",".join(picture_steps(edit))]
+    options += ["-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+    options += ["-c:a", "aac", "-b:a", "192k"]
+    tempo = [] if edit.speed == 1 else tempo_steps(edit.speed)
+    options += sound_filter([*tempo, *volume_steps(edit.volume)])
+    if edit.speed == 1 and "Subtitle: mov_text" in details:
+        options += ["-map", "0:s:0", "-c:s", "mov_text"]
+    return options
+
+
+def picture_steps(edit: Edit) -> list[str]:
     crop = edit.crop
-    picture = [
+    return [
         # Players need even sizes.
         f"crop=trunc(iw*{crop.width:.5f}/2)*2:trunc(ih*{crop.height:.5f}/2)*2"
         f":iw*{crop.left:.5f}:ih*{crop.top:.5f}",
         *TURNS.get(edit.quarter_turns % 4, []),
         f"setpts=PTS/{edit.speed}",
     ]
-    options = ["-map", "0:v:0", "-map", "0:a:0?", "-vf", ",".join(picture)]
-    options += ["-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
-    options += ["-c:a", "aac", "-b:a", "192k"]
-    if edit.speed != 1:
-        options += ["-af", ",".join(tempo_steps(edit.speed))]
-    elif "Subtitle: mov_text" in details:
-        options += ["-map", "0:s", "-c:s", "mov_text"]
-    return options
+
+
+def sound_filter(steps: list[str]) -> list[str]:
+    return ["-af", ",".join(steps)] if steps else []
+
+
+def volume_steps(volume: float) -> list[str]:
+    if volume == 1:
+        return []
+    # Loud songs would distort above their original volume without a limit.
+    limit = ["alimiter=limit=0.97:level=disabled"] if volume > 1 else []
+    return [f"volume={volume}", *limit]
 
 
 def tempo_steps(speed: float) -> list[str]:
     if speed >= SLOWEST_ATEMPO:
         return [f"atempo={speed}"]
     return [f"atempo={SLOWEST_ATEMPO}", *tempo_steps(speed / SLOWEST_ATEMPO)]
+
+
+def save_frame(source: Path, edit: Edit, seconds: float, report: Report, cancelled: Event) -> Path:
+    moment = f"{int(seconds // 60)}m{seconds % 60:04.1f}s"
+    with unfinished_folder(source.parent) as unfinished:
+        result = Path(unfinished) / f"{source.stem} {moment}.png"
+        options = ["-ss", f"{seconds:.3f}", "-i", str(source), "-map", "0:v:0", "-frames:v", "1"]
+        options += ["-vf", ",".join(picture_steps(replace(edit, speed=1)))]
+        run_ffmpeg([*options, str(result)], None, report, cancelled, "Saving")
+        if not result.exists():
+            raise Failed("There is no picture at this moment.")
+        return move_to_folder(result, source.parent)
+
+
+def save_subtitles(source: Path, marks: list[Mark], report: Report, cancelled: Event) -> Path:
+    """Copies a video with these lines as its subtitles."""
+    details = read_details(source)
+    with unfinished_folder(source.parent) as unfinished:
+        subtitles = Path(unfinished) / "subtitles.srt"
+        subtitles.write_text(as_srt(marks), encoding="utf-8")
+        result = Path(unfinished) / f"{source.stem} (subtitles).mp4"
+        options = ["-i", str(source), "-i", str(subtitles)]
+        options += [*output_options(source, "MP4", details), "-map", "1:s:0", "-c:s", "mov_text"]
+        seconds = length_in_seconds(details)
+        run_ffmpeg([*options, str(result)], seconds, report, cancelled, "Saving")
+        if source.suffix.lower() in SUFFIXES:
+            copy_cover(source, result)
+        if cancelled.is_set():
+            raise Cancelled
+        return move_to_folder(result, source.parent)
 
 
 def read_length(file: Path) -> float:

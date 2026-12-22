@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Semaphore
@@ -29,11 +30,17 @@ from magpie.downloader import (
 )
 from magpie.files import SavedFile
 from magpie.jobs import Job, JobPage, State
+from magpie.playlists import Playlist, PlaylistMemory
 from magpie.widgets import column, menu_button, push_button, row, run_in_background
 from magpie.work import Failed, clock
 
 OTHER_MUSIC_FORMATS = (Format.M4A, Format.OPUS)
 LOOK_UPS_AT_ONCE = 4
+MEGABYTE = 1_000_000
+SPEED_LIMITS = {
+    "No speed limit": 0,
+    **{f"Up to {speed} MB/s": speed * MEGABYTE for speed in (1, 2, 5, 10, 20)},
+}
 
 
 class DownloadJob(Job):
@@ -41,6 +48,9 @@ class DownloadJob(Job):
         self.media = media
         self.choices = choices
         self.whole_playlist = whole_playlist
+        self.is_from_check = False
+        # Looking up more details can change the rest of the media.
+        self.key = media.key
         self.thumbnail: QPixmap | None = None
         self.details_requested = False
         self.detail = self.waiting_detail()
@@ -70,8 +80,13 @@ class DownloadPage(JobPage):
     saved = Signal(object, object)
     verb = "Download"
 
-    def __init__(self, settings: QSettings) -> None:
+    playlist_checked = Signal(object, object)
+
+    def __init__(self, settings: QSettings, memory: PlaylistMemory) -> None:
         super().__init__()
+        self.memory = memory
+        self.checks_running = 0
+        self.new_from_playlists = 0
         self.settings = settings
         self.look_up_slots = Semaphore(LOOK_UPS_AT_ONCE)
         self.playlist_video: DownloadJob | None = None
@@ -101,10 +116,14 @@ class DownloadPage(JobPage):
             "Videos keep them inside the file. Songs get an .lrc lyrics file for Virtual DJ."
         )
         self.notice = QLabel()
-        self.notice_action = push_button("Add whole playlist", "highlighted")
+        self.notice_action = push_button("", "highlighted")
         self.notice.hide()
         self.notice_action.hide()
         self.folder_button = push_button("", "quiet", "folder")
+        self.speed_limit = menu_button("", SPEED_LIMITS, self.choose_speed_limit)
+        self.speed_limit.setProperty("look", "quiet")
+        self.playlists = menu_button("Playlists", (), self.check_playlist)
+        self.playlists.menu().aboutToShow.connect(self.fill_playlist_menu)
 
         self.empty = QLabel("Your queue is empty", alignment=Qt.AlignmentFlag.AlignCenter)
         self.list_area = QStackedLayout()
@@ -112,10 +131,10 @@ class DownloadPage(JobPage):
         self.list_area.addWidget(self.view)
         layout = column(
             row(self.link, self.add),
-            row(self.mp4, self.mp3, self.other, self.quality, self.subtitles, None),
+            row(self.mp4, self.mp3, self.other, self.quality, self.subtitles, None, self.playlists),
             row(self.notice, self.notice_action, None),
             self.list_area,
-            row(self.folder_button, None, self.primary),
+            row(self.folder_button, self.speed_limit, None, self.primary),
             parent=self,
             margin=24,
         )
@@ -128,7 +147,8 @@ class DownloadPage(JobPage):
         self.add.clicked.connect(self.add_typed_links)
         self.mp4.clicked.connect(lambda: self.choose_format(Format.MP4))
         self.mp3.clicked.connect(lambda: self.choose_format(Format.MP3))
-        self.notice_action.clicked.connect(self.add_whole_playlist)
+        self.notice_action.clicked.connect(lambda: self.notice_task())
+        self.playlist_checked.connect(self.receive_check)
         self.folder_button.clicked.connect(self.change_folder)
         self.view.action_requested.connect(self.perform)
         self.view.choice_requested.connect(self.show_format_menu)
@@ -163,8 +183,12 @@ class DownloadPage(JobPage):
         self.look_up(job)
         offers_playlist = is_web_link(url) and is_video_in_playlist(url) and not whole_playlist
         self.playlist_video = job if offers_playlist else None
-        self.show_notice("This video is part of a playlist." if offers_playlist else "")
-        self.notice_action.setVisible(offers_playlist)
+        if offers_playlist:
+            self.show_notice(
+                "This video is part of a playlist.", "Add whole playlist", self.add_whole_playlist
+            )
+        else:
+            self.show_notice("")
 
     def add_whole_playlist(self) -> None:
         video = self.playlist_video
@@ -194,7 +218,80 @@ class DownloadPage(JobPage):
             position = self.jobs.items.index(job)
             self.jobs.remove(job)
             self.jobs.insert(position, [DownloadJob(media, job.choices) for media in found])
+            self.offer_to_follow(job, found[0])
         self.start_next()
+
+    # Following playlists
+
+    def offer_to_follow(self, job: DownloadJob, first: Media) -> None:
+        url, title = job.media.url, first.playlist_title
+        if not title or self.memory.is_followed(url):
+            return
+
+        def follow() -> None:
+            self.memory.follow(Playlist(url, title, job.choices))
+            self.show_notice(f"Following {title}. New items join the queue when Magpie starts.")
+            self.refresh_controls()
+
+        self.show_notice(f"Added {title}.", "Follow this playlist", follow)
+
+    def fill_playlist_menu(self) -> None:
+        menu = self.playlists.menu()
+        menu.clear()
+        menu.addAction("Check all now", self.check_playlists)
+        menu.addSeparator()
+        for playlist in self.memory.followed:
+            choices = menu.addMenu(playlist.title.replace("&", "&&"))
+            choices.addAction("Check now", lambda p=playlist: self.check_playlist(p))
+            choices.addAction("Stop following", lambda p=playlist: self.stop_following(p))
+        menu.addSeparator()
+        menu.addAction("Forget old downloads", self.forget_downloads)
+
+    def check_playlists(self) -> None:
+        for playlist in self.memory.followed:
+            self.check_playlist(playlist)
+
+    def check_playlist(self, playlist: Playlist) -> None:
+        if not self.checks_running:
+            self.new_from_playlists = 0
+        self.checks_running += 1
+        self.show_notice("Checking your playlists")
+        run_in_background(self.run_check, playlist)
+
+    def run_check(self, playlist: Playlist) -> None:
+        with self.look_up_slots:
+            try:
+                found = find_media(playlist.url, whole_playlist=True)
+                self.playlist_checked.emit(playlist, found)
+            except Exception as error:
+                self.playlist_checked.emit(playlist, error)
+
+    def receive_check(self, playlist: Playlist, found: list[Media] | Exception) -> None:
+        self.checks_running -= 1
+        if isinstance(found, Exception):
+            self.show_notice(f"{playlist.title} couldn't be checked: {found}")
+            return
+        queued = {job.key for job in self.jobs.items}
+        new = [media for media in self.memory.new_items(found) if media.key not in queued]
+        jobs = [DownloadJob(media, playlist.choices) for media in new]
+        for job in jobs:
+            job.is_from_check = True
+        self.jobs.extend(jobs)
+        self.new_from_playlists += len(jobs)
+        if not self.checks_running:
+            count = self.new_from_playlists
+            items = "1 new item" if count == 1 else f"{count or 'no'} new items"
+            self.show_notice(f"Your playlists have {items}.")
+        self.start_next()
+
+    def stop_following(self, playlist: Playlist) -> None:
+        self.memory.stop_following(playlist)
+        self.show_notice(f"Stopped following {playlist.title}.")
+        self.refresh_controls()
+
+    def forget_downloads(self) -> None:
+        self.memory.forget_downloads()
+        self.show_notice("Forgotten. The next check adds every item again. Your files are kept.")
 
     def load_details(self, job: DownloadJob) -> None:
         if not job.details_requested and job.state is not State.PREPARING:
@@ -265,16 +362,32 @@ class DownloadPage(JobPage):
             self.settings.setValue("folder", chosen)
             self.refresh_controls()
 
+    def choose_speed_limit(self, name: str) -> None:
+        self.settings.setValue("speed_limit", name)
+        self.refresh_controls()
+
+    @property
+    def speed_limit_name(self) -> str:
+        saved = self.settings.value("speed_limit")
+        return saved if saved in SPEED_LIMITS else "No speed limit"
+
+    @property
+    def chosen_speed_limit(self) -> int | None:
+        return SPEED_LIMITS[self.speed_limit_name] or None
+
     # Running downloads
 
     def start(self, job: DownloadJob) -> None:
         job.folder = self.folder
+        job.speed_limit = self.chosen_speed_limit
         super().start(job)
 
     def work(self, job: DownloadJob, cancelled: Event) -> SavedFile:
-        return download(job.media, job.choices, job.folder, self.report_to(cancelled), cancelled)
+        report = self.report_to(cancelled)
+        return download(job.media, job.choices, job.folder, report, cancelled, job.speed_limit)
 
     def complete(self, job: DownloadJob, result: SavedFile) -> None:
+        self.memory.remember(job.key)
         self.jobs.remove(job)
         self.saved.emit(result, job)
 
@@ -282,23 +395,32 @@ class DownloadPage(JobPage):
         super().fail(job, error)
         came_from_yt_dlp = error.__cause__ is not None
         if self.update_waiting and came_from_yt_dlp:
-            self.notice_action.hide()
             self.show_notice("A yt-dlp update is ready. Restart the app, then try again.")
 
     def perform(self, job: DownloadJob, action: Action) -> None:
         if action is Action.RETRY:
             self.look_up(job)
         elif action is Action.REMOVE:
+            if job.is_from_check and job.state is State.WAITING:
+                # Otherwise the next check would bring it straight back.
+                self.memory.remember(job.key)
             self.remove(job)
 
     def refresh_controls(self) -> None:
         super().refresh_controls()
         self.list_area.setCurrentWidget(self.view if self.jobs.items else self.empty)
         self.add.setVisible(bool(self.link.text().strip()))
+        self.playlists.setVisible(bool(self.memory.followed))
+        self.speed_limit.setText(self.speed_limit_name)
         chosen = self.chosen_folder
         self.folder_button.setText(chosen.name or str(chosen) if chosen else "Default Folder")
         self.folder_button.setToolTip(f"Files are saved to {self.folder}")
 
-    def show_notice(self, message: str) -> None:
+    def show_notice(
+        self, message: str, action: str = "", task: Callable[[], None] | None = None
+    ) -> None:
+        self.notice_task = task
+        self.notice_action.setText(action)
+        self.notice_action.setVisible(bool(action))
         self.notice.setText(message)
         self.notice.setVisible(bool(message))

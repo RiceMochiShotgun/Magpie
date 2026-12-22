@@ -20,13 +20,12 @@ def main() -> None:
     data_folder = Path(
         QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
     )
-    updates_folder = data_folder / "yt-dlp"
-    use_newest_yt_dlp(updates_folder)
+    use_newest_yt_dlp(data_folder / "yt-dlp")
 
     # Importing the window imports yt-dlp, so the newest version has to be in place first.
     from magpie.app import Window
 
-    window = Window(updates_folder)
+    window = Window(data_folder)
     window.show()
     sys.exit(application.exec())
 

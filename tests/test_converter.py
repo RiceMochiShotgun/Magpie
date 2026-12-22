@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QImage
 
 from magpie.converter import TARGETS, Kind, convert, kind_of
 from magpie.ffmpeg import read_details
-from magpie.pictures import open_picture
+from magpie.pictures import PictureSize, open_picture
 from magpie.work import Cancelled, Failed, Progress
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -28,7 +28,7 @@ def originals(tmp_path_factory: pytest.TempPathFactory) -> dict[Kind, Path]:
     pattern = ["-f", "lavfi", "-i", "testsrc=duration=2:size=161x91"]
     fast = ["-deadline", "realtime", "-cpu-used", "8"]
     run = [FFMPEG, "-loglevel", "error"]
-    subprocess.run([*run, *tone, *pattern, *fast, str(video)], check=True)
+    subprocess.run([*run, *tone, *pattern, "-i", str(subtitles), *fast, str(video)], check=True)
     cover = ["-i", str(picture), "-map", "0:a", "-map", "1:v", "-c:v", "png"]
     cover += ["-disposition:v", "attached_pic"]
     subprocess.run([*run, *tone, *cover, str(song)], check=True)
@@ -126,3 +126,25 @@ def test_photo_without_details_converts(tmp_path: Path, target: str) -> None:
     photo = tmp_path / "photo.heic"
     Image.new("RGB", (64, 32), "blue").save(photo)
     assert open_picture(convert(photo, target, lambda _: None, Event())).size == (64, 32)
+
+
+def test_pictures_shrink_but_never_grow(tmp_path: Path) -> None:
+    photo = tmp_path / "photo.jpg"
+    Image.effect_noise((800, 400), 50).convert("RGB").save(photo, quality=95)
+
+    def save(longest_side: int, quality: int = 92) -> Path:
+        size = PictureSize(longest_side, quality)
+        return convert(photo, "JPG", lambda _: None, Event(), size)
+
+    small, large = save(200), save(5000)
+    assert open_picture(small).size == (200, 100)
+    assert open_picture(large).size == (800, 400)
+    assert save(5000, 60).stat().st_size < large.stat().st_size * 0.7
+
+
+def test_video_without_subtitles_explains_itself(tmp_path: Path) -> None:
+    video = tmp_path / "video.mp4"
+    pattern = ["-f", "lavfi", "-i", "testsrc=duration=1:size=64x36"]
+    subprocess.run([FFMPEG, "-loglevel", "error", *pattern, str(video)], check=True)
+    with pytest.raises(Failed, match="no subtitles"):
+        convert(video, "LRC", lambda _: None, Event())

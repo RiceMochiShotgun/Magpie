@@ -17,13 +17,14 @@ class TrimBar(QWidget):
     """The length of a file, with a handle at each end of the part to keep."""
 
     trimmed = Signal(float)
+    mark_moved = Signal(int, float)
     sought = Signal(float)
 
     def __init__(self) -> None:
         super().__init__()
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.held = ""
+        self.held: str | int = ""
         self.last_held = "start"
         self.reset(0)
 
@@ -31,6 +32,11 @@ class TrimBar(QWidget):
         self.length = self.end = seconds
         self.start = self.position = 0.0
         self.wave = np.zeros(0)
+        self.show_marks([])
+
+    def show_marks(self, marks: list[float], can_move: bool = False) -> None:
+        self.marks = marks
+        self.marks_can_move = can_move
         self.update()
 
     def show_wave(self, wave: np.ndarray) -> None:
@@ -58,23 +64,28 @@ class TrimBar(QWidget):
         room = self.width() - 2 * px(HANDLE_WIDTH)
         return min(max((x - px(HANDLE_WIDTH)) / room, 0), 1) * self.length
 
-    def handle_at(self, x: float) -> str:
+    def handle_at(self, x: float) -> str | int | None:
         # The start handle sits left of its moment and the end handle right of it.
         distances = {
             "start": abs(x - self.x_of(self.start) + px(HANDLE_WIDTH) / 2),
             "end": abs(x - self.x_of(self.end) - px(HANDLE_WIDTH) / 2),
         }
+        if self.marks_can_move:
+            distances |= {place: abs(x - self.x_of(mark)) for place, mark in enumerate(self.marks)}
         nearest = min(distances, key=distances.get)
-        return nearest if distances[nearest] <= px(GRAB_DISTANCE) else ""
+        return nearest if distances[nearest] <= px(GRAB_DISTANCE) else None
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        self.held = self.handle_at(event.position().x()) or "position"
+        handle = self.handle_at(event.position().x())
+        self.held = "position" if handle is None else handle
         self.mouseMoveEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         x = event.position().x()
         if self.held == "position":
             self.sought.emit(self.seconds_at(x))
+        elif isinstance(self.held, int):
+            self.mark_moved.emit(self.held, self.seconds_at(x))
         elif self.held:
             self.move_handle(self.held, self.seconds_at(x))
         else:
@@ -105,6 +116,9 @@ class TrimBar(QWidget):
         kept = QRectF(left, 0, right - left, self.height())
         painter.fillRect(kept, QColor(style.SURFACE_SELECTED))
         self.paint_wave(painter)
+        for mark in self.marks:
+            line = QRectF(self.x_of(mark), 0, px(2), self.height())
+            painter.fillRect(line, QColor(style.ACCENT))
         painter.fillRect(QRectF(self.x_of(self.position), 0, px(2), self.height()), style.TEXT)
         for x in (left - px(HANDLE_WIDTH), right):
             painter.fillRect(QRectF(x, 0, px(HANDLE_WIDTH), self.height()), QColor(style.ACCENT))

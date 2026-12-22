@@ -5,21 +5,20 @@ from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QScreen, QSho
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QStackedWidget, QWidget
 
 from magpie import style
-from magpie.convert_page import ConvertPage
 from magpie.download_page import DownloadJob, DownloadPage
 from magpie.editor_page import EditorPage
 from magpie.files import SavedFile
 from magpie.history_page import HistoryPage
-from magpie.pdf_page import PdfPage
-from magpie.songs_page import SongsPage
+from magpie.playlists import PlaylistMemory
 from magpie.style import px
+from magpie.tools_page import ToolsPage
 from magpie.updater import download_update
 from magpie.widgets import column, push_button, run_in_background
 from magpie.work import clock
 
-SCREEN_NAMES = ("Download", "History", "Songs", "Editor", "Convert", "PDF")
+SCREEN_NAMES = ("Download", "History", "Editor", "Tools")
 WIDTH, HEIGHT = 880, 680
-SMALLEST_WIDTH, SMALLEST_HEIGHT = 620, 620
+SMALLEST_WIDTH, SMALLEST_HEIGHT = 680, 620
 WIDTH_FOR_SCREEN_NAMES = 720
 ZOOM_STEP = 0.1
 
@@ -27,24 +26,15 @@ ZOOM_STEP = 0.1
 class Window(QWidget):
     update_downloaded = Signal()
 
-    def __init__(self, updates_folder: Path) -> None:
+    def __init__(self, data_folder: Path) -> None:
         super().__init__(objectName="window")
         self.settings = QSettings("magpie", "magpie")
         self.zoom = float(self.settings.value("zoom", 1))
-        self.download = DownloadPage(self.settings)
-        self.history = HistoryPage()
-        self.songs = SongsPage()
+        self.download = DownloadPage(self.settings, PlaylistMemory(data_folder / "playlists.json"))
+        self.history = HistoryPage(data_folder / "history.json")
         self.editor = EditorPage()
-        self.convert = ConvertPage()
-        self.pdf = PdfPage()
-        self.screens = (
-            self.download,
-            self.history,
-            self.songs,
-            self.editor,
-            self.convert,
-            self.pdf,
-        )
+        self.tools = ToolsPage()
+        self.screens = (self.download, self.history, self.editor, self.tools)
         self.unseen_files = 0
 
         self.create_sidebar()
@@ -56,14 +46,16 @@ class Window(QWidget):
 
         self.download.saved.connect(self.remember_file)
         self.history.about_to_change.connect(self.close_files)
-        self.songs.about_to_change.connect(self.close_files)
+        self.tools.songs.about_to_change.connect(self.close_files)
+        self.editor.about_to_change.connect(self.close_players)
         self.history.open_requested.connect(self.open_files)
         self.update_downloaded.connect(self.remember_update)
         self.add_shortcuts()
         self.show_page(0)
         self.rescale()
         self.fit_to_screen()
-        run_in_background(self.run_update, updates_folder)
+        self.download.check_playlists()
+        run_in_background(self.run_update, data_folder / "yt-dlp")
 
     def create_sidebar(self) -> None:
         self.pages = QStackedWidget()
@@ -121,16 +113,24 @@ class Window(QWidget):
         self.refresh_sidebar()
 
     def open_files(self, screen: str, files: list[SavedFile]) -> None:
-        if screen == "Songs":
-            self.songs.add_songs(files)
-        elif screen == "Editor":
+        if screen == "Editor":
             self.editor.add_files([file.path for file in files])
+            self.show_page(SCREEN_NAMES.index("Editor"))
+            return
+        if screen == "Songs":
+            self.tools.songs.add_songs(files)
         else:
-            self.convert.add_files([file.path for file in files])
-        self.show_page(SCREEN_NAMES.index(screen))
+            self.tools.convert.add_files([file.path for file in files])
+        self.tools.show_tool(screen)
+        self.show_page(SCREEN_NAMES.index("Tools"))
 
     def close_files(self, files: list[Path]) -> None:
-        for player in (self.history.player, self.songs.player, self.editor):
+        self.close_players(files)
+        if self.editor.file in files:
+            self.editor.release()
+
+    def close_players(self, files: list[Path]) -> None:
+        for player in (self.history.player, self.tools.songs.player):
             if player.file in files:
                 player.release()
 

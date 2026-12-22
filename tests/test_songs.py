@@ -12,6 +12,15 @@ from magpie.work import Failed
 RATE = 22050
 
 
+def write_sound(file: Path, sound: np.ndarray) -> Path:
+    with wave.open(str(file), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(RATE)
+        output.writeframes((np.clip(sound, -1, 1) * 30000).astype("<i2").tobytes())
+    return file
+
+
 def drum_loop(file: Path, tempo: float) -> Path:
     sound = np.zeros(RATE * 40)
     time = np.arange(RATE // 8) / RATE
@@ -20,12 +29,7 @@ def drum_loop(file: Path, tempo: float) -> Path:
     for half_beat in range(int(38 * tempo / 60 * 2)):
         start = int(half_beat * 30 / tempo * RATE)
         sound[start : start + len(time)] += hat if half_beat % 2 else kick
-    with wave.open(str(file), "wb") as output:
-        output.setnchannels(1)
-        output.setsampwidth(2)
-        output.setframerate(RATE)
-        output.writeframes((sound * 20000).astype("<i2").tobytes())
-    return file
+    return write_sound(file, sound)
 
 
 @pytest.mark.parametrize("tempo", [90, 104.5, 128, 140])
@@ -35,11 +39,7 @@ def test_tempo_is_found(tmp_path: Path, tempo: float) -> None:
 
 def test_silence_has_no_tempo(tmp_path: Path) -> None:
     file = tmp_path / "silence.wav"
-    with wave.open(str(file), "wb") as output:
-        output.setnchannels(1)
-        output.setsampwidth(2)
-        output.setframerate(RATE)
-        output.writeframes(bytes(RATE * 20))
+    write_sound(file, np.zeros(RATE * 20))
     with pytest.raises(Failed, match="enough sound"):
         find_tempo(file)
 

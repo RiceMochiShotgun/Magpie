@@ -8,6 +8,8 @@ from magpie.work import Failed
 SAMPLE_RATE = 11025
 HOP = 64
 WINDOW = 512
+# Fine enough to tell tempos apart by a hundredth.
+SPECTRUM_SIZE = 2**21
 SECONDS_TO_LISTEN = 150
 SHORTEST_SECONDS = 5
 SLOWEST, FASTEST = 60, 200
@@ -18,48 +20,44 @@ TEMPO_SPREAD = 0.7
 
 
 def find_tempo(file: Path) -> float:
-    onsets = onset_strength(listen(file))
-    rate = SAMPLE_RATE / HOP
+    pulses = np.abs(np.fft.rfft(onset_strength(listen(file)), SPECTRUM_SIZE))
     rough = np.arange(SLOWEST, FASTEST, 0.25)
-    scores = [score(onsets, rate, tempo) * preference(tempo) for tempo in rough]
-    best = rough[int(np.argmax(scores))]
+    best = rough[int(np.argmax(score(pulses, rough) * preference(rough)))]
     fine = np.arange(best - 0.5, best + 0.5, 0.01)
-    precise = fine[int(np.argmax([score(onsets, rate, tempo) for tempo in fine]))]
+    precise = fine[int(np.argmax(score(pulses, fine)))]
     # Most music is made at a whole tempo, so tiny differences are measuring errors.
     return float(round(precise) if abs(precise - round(precise)) < 0.08 else round(precise, 1))
 
 
-def listen(file: Path) -> np.ndarray:
-    samples = np.frombuffer(read_sound(file, SAMPLE_RATE, SECONDS_TO_LISTEN), dtype=np.float32)
+def listen(file: Path, seconds: float = SECONDS_TO_LISTEN) -> np.ndarray:
+    samples = np.frombuffer(read_sound(file, SAMPLE_RATE, seconds), dtype=np.float32)
     if len(samples) < SHORTEST_SECONDS * SAMPLE_RATE or not np.any(samples):
-        raise Failed("There isn't enough sound to find the BPM.")
+        raise Failed("There isn't enough sound in this file.")
     return samples
 
 
-def onset_strength(samples: np.ndarray) -> np.ndarray:
-    """How much louder each moment is than the one before, summed over all pitches."""
+def onset_strength(samples: np.ndarray, highest_hertz: float = SAMPLE_RATE / 2) -> np.ndarray:
+    """How much louder each moment is than the one before, summed over the pitches."""
+    pitches = 1 + int(highest_hertz * WINDOW / SAMPLE_RATE)
     frames = np.lib.stride_tricks.sliding_window_view(samples, WINDOW)[::HOP]
-    loudness = np.log1p(100 * np.abs(np.fft.rfft(frames * np.hanning(WINDOW), axis=1)))
-    rises = np.maximum(np.diff(loudness, axis=0), 0).sum(axis=1)
+    spectrum = np.fft.rfft(frames * np.hanning(WINDOW), axis=1)[:, :pitches]
+    rises = np.maximum(np.diff(np.log1p(100 * np.abs(spectrum)), axis=0), 0).sum(axis=1)
     half_second = SAMPLE_RATE // HOP // 2
     average = np.convolve(rises, np.ones(half_second) / half_second, mode="same")
     return np.maximum(rises - average, 0)
 
 
-# Real beats usually show up at double and half speed too.
-def score(onsets: np.ndarray, rate: float, tempo: float) -> float:
-    return pulse(onsets, rate, tempo) + 0.5 * (
-        pulse(onsets, rate, tempo * 2) + pulse(onsets, rate, tempo / 2)
-    )
+def score(pulses: np.ndarray, tempos: np.ndarray) -> np.ndarray:
+    def strength(tempos: np.ndarray) -> np.ndarray:
+        beats_per_sample = tempos / 60 * HOP / SAMPLE_RATE
+        return pulses[np.round(beats_per_sample * SPECTRUM_SIZE).astype(int)]
+
+    # Real beats usually show up at double and half speed too.
+    return strength(tempos) + 0.5 * (strength(tempos * 2) + strength(tempos / 2))
 
 
-def pulse(onsets: np.ndarray, rate: float, tempo: float) -> float:
-    turns = np.arange(len(onsets)) * (tempo / 60 / rate)
-    return float(abs(np.dot(onsets, np.exp(-2j * np.pi * turns))))
-
-
-def preference(tempo: float) -> float:
-    return float(np.exp(-0.5 * (np.log2(tempo / TYPICAL_TEMPO) / TEMPO_SPREAD) ** 2))
+def preference(tempos: np.ndarray) -> np.ndarray:
+    return np.exp(-0.5 * (np.log2(tempos / TYPICAL_TEMPO) / TEMPO_SPREAD) ** 2)
 
 
 class TapTempo:

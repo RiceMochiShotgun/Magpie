@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
@@ -7,7 +8,18 @@ from PySide6.QtWidgets import QLabel, QMenu, QStackedLayout
 from magpie.cards import Action, Card
 from magpie.converter import SOURCES, TARGETS, Kind, convert, kind_of
 from magpie.jobs import Job, JobPage, State
+from magpie.pictures import HIGH_QUALITY, ORIGINAL_SIZE
 from magpie.widgets import FileDrop, column, menu_button, open_path, pick_files, push_button, row
+
+PICTURE_SIZES = {
+    "Original size": None,
+    "Up to 3840 pixels": 3840,
+    "Up to 1920 pixels": 1920,
+    "Up to 1280 pixels": 1280,
+    "Up to 800 pixels": 800,
+}
+PICTURE_QUALITIES = {"High quality": HIGH_QUALITY, "Smaller file": 75, "Smallest file": 50}
+TARGETS_WITH_QUALITY = ("JPG", "WebP", "HEIC", "AVIF")
 
 
 class ConvertJob(Job):
@@ -47,6 +59,10 @@ class ConvertPage(FileDrop, JobPage):
         self.add = push_button("Add files")
         self.formats = menu_button("", (), self.choose)
         self.formats.menu().aboutToShow.connect(self.fill_format_menu)
+        self.size = menu_button("", PICTURE_SIZES, self.choose_size)
+        self.size.setToolTip("Limits the longest side. Smaller pictures stay as they are.")
+        self.quality = menu_button("", PICTURE_QUALITIES, self.choose_quality)
+        self.picture_size = ORIGINAL_SIZE
         self.notice = QLabel()
         self.clear = push_button("Clear finished", "quiet")
         self.empty = QLabel(
@@ -57,7 +73,7 @@ class ConvertPage(FileDrop, JobPage):
         self.list_area.addWidget(self.empty)
         self.list_area.addWidget(self.view)
         layout = column(
-            row(self.add, self.formats, None),
+            row(self.add, self.formats, self.size, self.quality, None),
             self.notice,
             self.list_area,
             row(QLabel("Saved next to the originals"), None, self.clear, self.primary),
@@ -71,6 +87,8 @@ class ConvertPage(FileDrop, JobPage):
         self.view.action_requested.connect(self.perform)
         self.view.choice_requested.connect(self.show_target_menu)
         self.notice.hide()
+        self.choose_size("Original size")
+        self.choose_quality("High quality")
         self.refresh_controls()
 
     def choose_files(self) -> None:
@@ -110,19 +128,34 @@ class ConvertPage(FileDrop, JobPage):
                 self.jobs.refresh(job)
         self.refresh_controls()
 
+    def choose_size(self, name: str) -> None:
+        self.picture_size = replace(self.picture_size, longest_side=PICTURE_SIZES[name])
+        self.size.setText(name)
+
+    def choose_quality(self, name: str) -> None:
+        self.picture_size = replace(self.picture_size, quality=PICTURE_QUALITIES[name])
+        self.quality.setText(name)
+
     def show_target_menu(self, job: ConvertJob, position: QPoint) -> None:
         def change(target: str) -> None:
             if job.state is State.WAITING:
                 job.target = target
                 self.jobs.refresh(job)
+                self.refresh_controls()
 
         menu = QMenu(self)
         for target in TARGETS[job.kind]:
             menu.addAction(target, lambda chosen=target: change(chosen))
         menu.popup(position)
 
+    def start(self, job: ConvertJob) -> None:
+        job.picture_size = self.picture_size
+        super().start(job)
+
     def work(self, job: ConvertJob, cancelled: Event) -> Path:
-        return convert(job.source, job.target, self.report_to(cancelled), cancelled)
+        return convert(
+            job.source, job.target, self.report_to(cancelled), cancelled, job.picture_size
+        )
 
     def complete(self, job: ConvertJob, result: Path) -> None:
         job.state, job.detail, job.result = State.DONE, "Converted", result
@@ -147,6 +180,9 @@ class ConvertPage(FileDrop, JobPage):
         super().refresh_controls()
         kinds = self.waiting_kinds()
         self.formats.setVisible(bool(kinds))
+        self.size.setVisible(Kind.PICTURE in kinds)
+        pictures = [job for job in self.in_state(State.WAITING) if job.kind is Kind.PICTURE]
+        self.quality.setVisible(any(job.target in TARGETS_WITH_QUALITY for job in pictures))
         if kinds:
             is_single = len(kinds) == 1
             self.formats.setText(

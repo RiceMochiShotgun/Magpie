@@ -1,8 +1,13 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import chain, count
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from zipfile import ZIP_STORED, ZipFile
+
+from magpie.work import Cancelled, Progress
 
 LYRICS = ".lrc"
 
@@ -14,16 +19,47 @@ def unfinished_folder(folder: Path) -> TemporaryDirectory:
 
 
 def unused_name(folder: Path, name: str, *suffixes: str) -> str:
-    candidates = chain([name], (f"{name} ({number})" for number in count(2)))
-    return next(
-        candidate
-        for candidate in candidates
-        if not any((folder / f"{candidate}{suffix}").exists() for suffix in suffixes)
+    return unused(
+        name, lambda name: any((folder / f"{name}{suffix}").exists() for suffix in suffixes)
     )
+
+
+def unused(name: str, is_used: Callable[[str], bool]) -> str:
+    candidates = chain([name], (f"{name} ({number})" for number in count(2)))
+    return next(candidate for candidate in candidates if not is_used(candidate))
 
 
 def move_to_folder(file: Path, folder: Path) -> Path:
     return file.rename(folder / f"{unused_name(folder, file.stem, file.suffix)}{file.suffix}")
+
+
+def write_safely(file: Path, text: str) -> None:
+    """Replaces a file in one step, so a crash can't leave half of it."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    unfinished = file.with_name(f"{file.name}.unfinished")
+    unfinished.write_text(text, encoding="utf-8")
+    unfinished.replace(file)
+
+
+def pack_files(
+    files: list[Path], result: Path, on_progress: Callable[[Progress], None], cancelled: Event
+) -> Path:
+    """Puts files into one ZIP, together with the lyrics of songs."""
+    names: set[str] = set()
+    everything = [part for file in files for part in (file, SavedFile(file).lyrics)]
+    present = [file for file in everything if file.exists()]
+    with unfinished_folder(result.parent) as unfinished:
+        packed = Path(unfinished) / result.name
+        # Media files are already compressed, so trying again only costs time.
+        with ZipFile(packed, "w", ZIP_STORED) as archive:
+            for number, file in enumerate(present):
+                if cancelled.is_set():
+                    raise Cancelled
+                on_progress(Progress("Packing", number / len(present)))
+                name = unused(file.stem, lambda n, s=file.suffix: f"{n}{s}" in names)
+                names.add(f"{name}{file.suffix}")
+                archive.write(file, f"{name}{file.suffix}")
+        return packed.replace(result)
 
 
 def safe_name(text: str) -> str:

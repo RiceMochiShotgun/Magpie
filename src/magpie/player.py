@@ -7,8 +7,12 @@ from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QFrame, QSizePolicy, QSlider, QStyle
 
 from magpie import style
+from magpie.style import px
 from magpie.widgets import column, plain_label, push_button, row
 from magpie.work import clock
+
+HANDLE_WIDTH = 12
+SNAP_DISTANCE = 5
 
 
 class ClickSlider(QSlider):
@@ -24,6 +28,33 @@ class ClickSlider(QSlider):
         self.setSliderPosition(value)
         self.sliderMoved.emit(value)
         super().mousePressEvent(event)
+
+
+class SnapSlider(QSlider):
+    """Moves freely, but settles on round values when it gets close to one."""
+
+    def __init__(self, lowest: int, highest: int, step: int) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.step = step
+        self.setRange(lowest, highest)
+        self.setPageStep(step)
+
+    def value_at(self, x: float) -> int:
+        handle = px(HANDLE_WIDTH)
+        room = max(self.width() - handle, 1)
+        value = QStyle.sliderValueFromPosition(
+            self.minimum(), self.maximum(), round(x - handle / 2), room
+        )
+        nearest = round(value / self.step) * self.step
+        pixels_away = abs(nearest - value) * room / (self.maximum() - self.minimum())
+        return nearest if pixels_away <= px(SNAP_DISTANCE) else value
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.setValue(self.value_at(event.position().x()))
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self.setValue(self.value_at(event.position().x()))
 
 
 class Player(QFrame):

@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
+    QButtonGroup,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -86,6 +87,16 @@ def push_button(text: str, look: str = "", icon: str = "", hint: str = "") -> QP
     if icon:
         button.setIcon(style.icon(icon))
     return button
+
+
+def tab_buttons(parent: QWidget, names: Iterable[str]) -> QButtonGroup:
+    group = QButtonGroup(parent)
+    for number, name in enumerate(names):
+        button = push_button(name, "tab")
+        button.setCheckable(True)
+        group.addButton(button, number)
+    group.button(0).setChecked(True)
+    return group
 
 
 def menu_button(text: str, choices: Iterable[str], on_choice: Callable[..., None]) -> QPushButton:

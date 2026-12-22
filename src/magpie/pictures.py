@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
@@ -11,10 +12,20 @@ from magpie.work import Failed
 pillow_heif.register_heif_opener()
 
 KEEP_SHAPE = Qt.AspectRatioMode.KeepAspectRatio
-QUALITY = 92
+HIGH_QUALITY = 92
 WITHOUT_TRANSPARENCY = (".jpg", ".jpeg", ".bmp")
 COVER_SIZE = 1200
 VECTOR_SIZE = 2048
+
+
+@dataclass(frozen=True)
+class PictureSize:
+    # The longest side in pixels, where None keeps the original size.
+    longest_side: int | None = None
+    quality: int = HIGH_QUALITY
+
+
+ORIGINAL_SIZE = PictureSize()
 
 
 def open_picture(file: Path) -> Image.Image:
@@ -35,8 +46,12 @@ def open_vector(file: Path) -> Image.Image:
     return Image.open(BytesIO(buffer.data().data()))
 
 
-def save_picture(source: Path, result: Path) -> None:
+def save_picture(source: Path, result: Path, size: PictureSize = ORIGINAL_SIZE) -> None:
     picture = open_picture(source)
+    if size.longest_side and max(picture.size) > size.longest_side:
+        if picture.mode in ("P", "1"):
+            picture = picture.convert("RGBA")
+        picture.thumbnail((size.longest_side, size.longest_side), Image.Resampling.LANCZOS)
     kept = {name: picture.info.get(name) for name in ("exif", "icc_profile")}
     details = {name: value for name, value in kept.items() if value}
     if result.suffix == ".bmp":
@@ -47,7 +62,7 @@ def save_picture(source: Path, result: Path) -> None:
         picture = picture.convert("RGB")
         details.pop("icc_profile", None)
     try:
-        picture.save(result, quality=QUALITY, **details)
+        picture.save(result, quality=size.quality, **details)
     except (OSError, ValueError) as error:
         raise Failed(f"This picture can't be saved as {result.suffix[1:].upper()}.") from error
 
@@ -65,7 +80,7 @@ def as_cover(file: Path) -> bytes:
     picture = on_white(open_picture(file))
     picture.thumbnail((COVER_SIZE, COVER_SIZE))
     cover = BytesIO()
-    picture.save(cover, "JPEG", quality=QUALITY)
+    picture.save(cover, "JPEG", quality=HIGH_QUALITY)
     return cover.getvalue()
 
 

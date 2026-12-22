@@ -4,10 +4,20 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import pytest
+from mutagen.mp4 import MP4
 from PIL import Image
 
 from magpie.pictures import as_cover
-from magpie.tags import NAME_TAGS, read_cover, read_tags, tags_from_name, write_cover, write_tags
+from magpie.tags import (
+    NAME_TAGS,
+    open_file,
+    read_cover,
+    read_default_bpm,
+    read_tags,
+    tags_from_name,
+    write_cover,
+    write_tags,
+)
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -74,6 +84,22 @@ def test_every_tag_and_cover_can_be_edited(tagged_file: Path, tmp_path: Path) ->
     assert Image.open(BytesIO(read_cover(tagged_file))).size == (1200, 675)
     write_tags(tagged_file, {"genre": []})
     assert read_tags(tagged_file)["genre"] == []
+
+
+@pytest.mark.parametrize(("bpm", "default"), [("127.6", 127), ("127.95", 128), ("90", 90)])
+def test_a_bpm_from_elsewhere_becomes_whole(tagged_file: Path, bpm: str, default: int) -> None:
+    song = open_file(tagged_file, easy=True)
+    # MP4 files can only hold a whole BPM.
+    song["bpm"] = [str(default)] if isinstance(song, MP4) else [bpm]
+    song.save()
+    assert read_default_bpm(tagged_file) == default
+
+
+def test_a_chosen_bpm_keeps_its_decimals(tagged_file: Path) -> None:
+    write_tags(tagged_file, {"bpm": ["104.5"]})
+    assert read_default_bpm(tagged_file) == 104.5
+    write_tags(tagged_file, {"bpm": ["99"]})
+    assert read_default_bpm(tagged_file) == 99
 
 
 @pytest.mark.parametrize("name", ["Song", "Non-stop", " - Song", "Artist - "])

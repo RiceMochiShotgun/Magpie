@@ -55,6 +55,19 @@ def read_sound(file: Path, sample_rate: int, seconds: float) -> bytes:
     ).stdout
 
 
+def read_subtitles(file: Path) -> str:
+    """The first subtitles in the file as SRT, or nothing when it has none."""
+    command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-i", str(file)]
+    return subprocess.run(
+        [*command, "-map", "0:s:0", "-f", "srt", "-"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=HIDE_CONSOLE,
+    ).stdout
+
+
 def read_details(file: Path) -> str:
     return subprocess.run(
         [ffmpeg(), "-hide_banner", "-i", str(file)],
