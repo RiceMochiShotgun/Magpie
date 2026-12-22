@@ -136,6 +136,9 @@ class JobPage(QWidget):
         start_label = f"{self.verb} {pending}" if pending > 1 else self.verb
         self.primary.setText("Cancel" if self.running else start_label)
 
+    def rescale(self) -> None:
+        self.view.scheduleDelayedItemsLayout()
+
     def shut_down(self) -> None:
         self.cancelled.set()
         for thread in self.threads:

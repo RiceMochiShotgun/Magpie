@@ -85,6 +85,9 @@ QPushButton::menu-indicator {{
     width: {px(18)}px; height: {px(18)}px;
     subcontrol-position: right center; right: {px(10)}px;
 }}
+QPushButton[look="primary"]::menu-indicator {{
+    image: url({(ICONS / "chevron-dark.svg").as_posix()});
+}}
 QPushButton[menu="true"] {{ padding-right: {px(32)}px; }}
 QLabel, QCheckBox {{ color: {MUTED}; }}
 QCheckBox {{ spacing: {px(8)}px; }}

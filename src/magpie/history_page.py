@@ -1,12 +1,12 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QFrame, QLabel, QLineEdit, QStackedLayout, QWidget
 
 from magpie.cards import Action, Card, CardItem, CardView
 from magpie.files import SavedFile, safe_name
 from magpie.player import Player
-from magpie.tags import TagError, Tags, read_name_tags, tags_from_name, write_name_tags
-from magpie.widgets import column, open_path, plain_label, push_button, row
+from magpie.tags import NAME_TAGS, SUFFIXES, TagError, Tags, read_tags, tags_from_name, write_tags
+from magpie.widgets import column, menu_button, open_path, plain_label, push_button, row
 
 
 class HistoryItem(CardItem):
@@ -17,7 +17,7 @@ class HistoryItem(CardItem):
         self.new_name: str | None = None
 
     def card(self) -> Card:
-        notes = [self.length, "with lyrics" if self.file.lyrics else ""]
+        notes = [self.length, "with lyrics" if self.file.lyrics.exists() else ""]
         changes = self.new_name not in (None, self.file.name)
         return Card(
             title=self.new_name if changes else self.file.name,
@@ -78,6 +78,9 @@ class RenamePanel(QFrame):
 
 
 class HistoryPage(QWidget):
+    about_to_change = Signal(list)
+    open_requested = Signal(str, list)
+
     def __init__(self) -> None:
         super().__init__()
         self.view = CardView(multiselect=True)
@@ -94,6 +97,8 @@ class HistoryPage(QWidget):
         self.undo = push_button("Undo rename", "highlighted")
         self.select_all = push_button("Select all", "quiet")
         self.rename = push_button("Rename")
+        self.open_in = menu_button("Open in", (), self.request_open)
+        self.open_in.menu().aboutToShow.connect(self.fill_open_menu)
         self.empty = QLabel(
             "Files you download in this session show up here",
             alignment=Qt.AlignmentFlag.AlignCenter,
@@ -102,7 +107,7 @@ class HistoryPage(QWidget):
         self.list_area.addWidget(self.empty)
         self.list_area.addWidget(self.view)
         layout = column(
-            row(self.hint, self.undo, None, self.select_all, self.rename),
+            row(self.hint, self.undo, None, self.select_all, self.open_in, self.rename),
             self.problem,
             self.panel,
             self.list_area,
@@ -140,6 +145,21 @@ class HistoryPage(QWidget):
             case Action.REMOVE:
                 self.files.remove(item)
                 self.refresh_controls()
+
+    def fill_open_menu(self) -> None:
+        files = [item.file.path for item in self.view.selected_items()]
+        menu = self.open_in.menu()
+        menu.clear()
+        for screen, fits in (
+            ("Songs", all(file.suffix.lower() in SUFFIXES for file in files)),
+            ("Editor", len(files) == 1),
+            ("Convert", True),
+        ):
+            if fits:
+                menu.addAction(screen, lambda chosen=screen: self.request_open(chosen))
+
+    def request_open(self, screen: str) -> None:
+        self.open_requested.emit(screen, [item.file for item in self.view.selected_items()])
 
     # Renaming
 
@@ -181,16 +201,15 @@ class HistoryPage(QWidget):
         self, changes: list[tuple[HistoryItem, str, Tags | None]]
     ) -> list[tuple[HistoryItem, str, Tags | None]]:
         """Renames and tags files, and returns the changes that would undo it."""
-        if self.player.file in [item.file.path for item, _, _ in changes]:
-            self.player.release()
+        self.about_to_change.emit([item.file.path for item, _, _ in changes])
         before, problem = [], ""
         for item, name, tags in changes:
             old_name, old_tags = item.file.name, None
             try:
                 item.file.rename(name)
                 if tags is not None:
-                    old_tags = read_name_tags(item.file.path)
-                    write_name_tags(item.file.path, tags)
+                    old_tags = read_tags(item.file.path, NAME_TAGS)
+                    write_tags(item.file.path, tags)
             except (OSError, TagError) as error:
                 problem = f"{old_name} couldn't be fully changed: {error}"
             before.append((item, old_name, old_tags))
@@ -219,6 +238,14 @@ class HistoryPage(QWidget):
             count > 1 and selected < 2 and not is_renaming and not self.before_rename
         )
         self.select_all.setVisible(count > 1 and selected < count and not is_renaming)
+        self.open_in.setVisible(selected > 0 and not is_renaming)
         self.rename.setVisible(selected > 0 and not is_renaming)
         self.rename.setText(f"Rename {selected}" if selected > 1 else "Rename")
         self.undo.setVisible(bool(self.before_rename) and not is_renaming)
+
+    def rescale(self) -> None:
+        self.view.scheduleDelayedItemsLayout()
+        self.player.rescale()
+
+    def shut_down(self) -> None:
+        self.player.release()

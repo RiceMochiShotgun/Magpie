@@ -27,8 +27,9 @@ class ClickSlider(QSlider):
 
 
 class Player(QFrame):
-    def __init__(self) -> None:
+    def __init__(self, shows_video: bool = True) -> None:
         super().__init__(objectName="panel")
+        self.shows_video = shows_video
         self.file: Path | None = None
         self.sound = QAudioOutput()
         self.media = QMediaPlayer()
@@ -85,6 +86,7 @@ class Player(QFrame):
         self.media.play()
 
     def show_video(self, has_video: bool) -> None:
+        has_video = has_video and self.shows_video
         self.video.setVisible(has_video)
         height = QSizePolicy.Policy.Expanding if has_video else QSizePolicy.Policy.Maximum
         self.setSizePolicy(QSizePolicy.Policy.Expanding, height)

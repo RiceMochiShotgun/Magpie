@@ -1,6 +1,6 @@
 # Magpie
 
-Paste links or whole playlists into a queue and save them as MP4, MP3, M4A or Opus. Runs on Linux and Windows.
+Download videos and music, then edit, tag and convert them. Also handles photos and PDFs. Runs on Linux and Windows.
 
 ## Install
 
@@ -17,7 +17,13 @@ To update the app, run `git pull` in its folder and start it again. yt-dlp itsel
 
 **History:** the files from this session. Play them, or select some and press Rename. With several selected you can add text to the start or end, or find and replace. Names that read "Artist - Title" can also fill in the tags.
 
-**Convert:** drop in videos, music, pictures or subtitles and pick a format. The originals are never changed.
+**Songs:** drop in songs to find their BPM or timed lyrics, or to edit their tags and cover. Select some to change only those. Nothing is written until you press Save. If a BPM comes out at half or double the real one, fix it under Edit tags, or tap along while the song plays.
+
+**Editor:** drop in a video or a song and drag the handles to trim it. Videos can also be cropped, rotated and played from 0.25x to 3x. Songs change tempo without changing pitch, by percentage or to a BPM you type. The result is saved as a new file.
+
+**Convert:** drop in videos, music, pictures or subtitles and pick a format. HEIC and AVIF photos work too. The originals are never changed.
+
+**PDF:** drop in PDFs and pictures, then drag pages into order, rotate or delete them. Save everything or just the selected pages as one PDF, as separate PDFs or as pictures.
 
 Ctrl with plus or minus makes everything larger or smaller, and Ctrl+0 resets it.
 

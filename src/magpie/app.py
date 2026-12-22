@@ -7,16 +7,19 @@ from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QStackedWidget, QWidget
 from magpie import style
 from magpie.convert_page import ConvertPage
 from magpie.download_page import DownloadJob, DownloadPage
+from magpie.editor_page import EditorPage
 from magpie.files import SavedFile
 from magpie.history_page import HistoryPage
+from magpie.pdf_page import PdfPage
+from magpie.songs_page import SongsPage
 from magpie.style import px
 from magpie.updater import download_update
 from magpie.widgets import column, push_button, run_in_background
 from magpie.work import clock
 
-SCREEN_NAMES = ("Download", "History", "Convert")
-WIDTH, HEIGHT = 860, 640
-SMALLEST_WIDTH, SMALLEST_HEIGHT = 560, 420
+SCREEN_NAMES = ("Download", "History", "Songs", "Editor", "Convert", "PDF")
+WIDTH, HEIGHT = 880, 680
+SMALLEST_WIDTH, SMALLEST_HEIGHT = 620, 620
 WIDTH_FOR_SCREEN_NAMES = 720
 ZOOM_STEP = 0.1
 
@@ -30,7 +33,18 @@ class Window(QWidget):
         self.zoom = float(self.settings.value("zoom", 1))
         self.download = DownloadPage(self.settings)
         self.history = HistoryPage()
+        self.songs = SongsPage()
+        self.editor = EditorPage()
         self.convert = ConvertPage()
+        self.pdf = PdfPage()
+        self.screens = (
+            self.download,
+            self.history,
+            self.songs,
+            self.editor,
+            self.convert,
+            self.pdf,
+        )
         self.unseen_files = 0
 
         self.create_sidebar()
@@ -41,6 +55,9 @@ class Window(QWidget):
         layout.addWidget(self.pages, stretch=1)
 
         self.download.saved.connect(self.remember_file)
+        self.history.about_to_change.connect(self.close_files)
+        self.songs.about_to_change.connect(self.close_files)
+        self.history.open_requested.connect(self.open_files)
         self.update_downloaded.connect(self.remember_update)
         self.add_shortcuts()
         self.show_page(0)
@@ -50,7 +67,7 @@ class Window(QWidget):
 
     def create_sidebar(self) -> None:
         self.pages = QStackedWidget()
-        for page in (self.download, self.history, self.convert):
+        for page in self.screens:
             self.pages.addWidget(page)
         self.sidebar = QWidget(objectName="sidebar")
         self.page_buttons = QButtonGroup(self)
@@ -74,6 +91,8 @@ class Window(QWidget):
     # Screens
 
     def show_page(self, number: int) -> None:
+        if number != self.pages.currentIndex():
+            self.editor.media.pause()
         self.pages.setCurrentIndex(number)
         if self.pages.currentWidget() is self.history:
             self.unseen_files = 0
@@ -101,6 +120,20 @@ class Window(QWidget):
             self.unseen_files += 1
         self.refresh_sidebar()
 
+    def open_files(self, screen: str, files: list[SavedFile]) -> None:
+        if screen == "Songs":
+            self.songs.add_songs(files)
+        elif screen == "Editor":
+            self.editor.add_files([file.path for file in files])
+        else:
+            self.convert.add_files([file.path for file in files])
+        self.show_page(SCREEN_NAMES.index(screen))
+
+    def close_files(self, files: list[Path]) -> None:
+        for player in (self.history.player, self.songs.player, self.editor):
+            if player.file in files:
+                player.release()
+
     # Size
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -118,13 +151,12 @@ class Window(QWidget):
     def rescale(self) -> None:
         style.Scale.factor = style.scale_for(self.screen(), self.zoom)
         style.apply_scale(self)
-        self.history.player.rescale()
         available = self.screen().availableSize()
         self.setMinimumSize(
             min(px(SMALLEST_WIDTH), available.width()), min(px(SMALLEST_HEIGHT), available.height())
         )
-        for page in (self.download, self.history, self.convert):
-            page.view.scheduleDelayedItemsLayout()
+        for page in self.screens:
+            page.rescale()
         self.refresh_sidebar()
 
     def fit_to_screen(self) -> None:
@@ -149,7 +181,6 @@ class Window(QWidget):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.hide()
-        self.history.player.release()
-        for page in (self.download, self.convert):
+        for page in self.screens:
             page.shut_down()
         event.accept()

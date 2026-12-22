@@ -1,0 +1,74 @@
+import re
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from threading import Event
+
+import imageio_ffmpeg
+
+from magpie.work import Cancelled, Failed, Progress
+
+HIDE_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def ffmpeg() -> str:
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def run_ffmpeg(
+    arguments: list[str],
+    seconds: float | None,
+    on_progress: Callable[[Progress], None],
+    cancelled: Event,
+    stage: str,
+) -> None:
+    command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]
+    last_message = ""
+    with subprocess.Popen(
+        [*command, *arguments],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=HIDE_CONSOLE,
+    ) as process:
+        for line in process.stdout:
+            if cancelled.is_set():
+                process.kill()
+                raise Cancelled
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit() and seconds:
+                on_progress(Progress(stage, min(int(value) / 1_000_000 / seconds, 1)))
+            elif not re.fullmatch(r"\w+=.*", line.strip()):
+                last_message = line.strip()
+    if process.returncode:
+        raise Failed(last_message or "This file can't be read.")
+
+
+def read_sound(file: Path, sample_rate: int, seconds: float) -> bytes:
+    """The start of the file as 32-bit mono samples."""
+    command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-i", str(file), "-map", "0:a:0"]
+    command += ["-t", str(seconds), "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "-"]
+    return subprocess.run(
+        command, stdin=subprocess.DEVNULL, capture_output=True, creationflags=HIDE_CONSOLE
+    ).stdout
+
+
+def read_details(file: Path) -> str:
+    return subprocess.run(
+        [ffmpeg(), "-hide_banner", "-i", str(file)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=HIDE_CONSOLE,
+    ).stderr
+
+
+def length_in_seconds(details: str) -> float | None:
+    found = re.search(r"Duration: (\d+):(\d+):([\d.]+)", details)
+    if not found:
+        return None
+    hours, minutes, seconds = map(float, found.groups())
+    return hours * 3600 + minutes * 60 + seconds

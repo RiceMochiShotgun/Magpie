@@ -2,13 +2,12 @@ from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
-from PySide6.QtWidgets import QFileDialog, QLabel, QMenu, QStackedLayout
+from PySide6.QtWidgets import QLabel, QMenu, QStackedLayout
 
 from magpie.cards import Action, Card
 from magpie.converter import SOURCES, TARGETS, Kind, convert, kind_of
 from magpie.jobs import Job, JobPage, State
-from magpie.widgets import column, menu_button, open_path, push_button, row
+from magpie.widgets import FileDrop, column, menu_button, open_path, pick_files, push_button, row
 
 
 class ConvertJob(Job):
@@ -39,13 +38,12 @@ class ConvertJob(Job):
         )
 
 
-class ConvertPage(JobPage):
+class ConvertPage(FileDrop, JobPage):
     verb = "Convert"
 
     def __init__(self) -> None:
         super().__init__()
         self.targets = {kind: choices[0] for kind, choices in TARGETS.items()}
-        self.setAcceptDrops(True)
         self.add = push_button("Add files")
         self.formats = menu_button("", (), self.choose)
         self.formats.menu().aboutToShow.connect(self.fill_format_menu)
@@ -76,21 +74,7 @@ class ConvertPage(JobPage):
         self.refresh_controls()
 
     def choose_files(self) -> None:
-        patterns = " ".join(f"*.{extension}" for extension in " ".join(SOURCES.values()).split())
-        names, _ = QFileDialog.getOpenFileNames(
-            self, "Add files", "", f"Files that can be converted ({patterns});;All files (*)"
-        )
-        self.add_files([Path(name) for name in names])
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-
-    def dropEvent(self, event: QDropEvent) -> None:
-        self.add_files(
-            [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        )
-        event.acceptProposedAction()
+        self.add_files(pick_files(self, "Files that can be converted", " ".join(SOURCES.values())))
 
     def add_files(self, files: list[Path]) -> None:
         jobs, skipped = [], []

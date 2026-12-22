@@ -3,14 +3,16 @@ from pathlib import Path
 from threading import Thread
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLayout,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -26,6 +28,56 @@ def run_in_background(function: Callable[..., None], *arguments: object) -> Thre
 
 def open_path(path: Path) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+def pick_files(parent: QWidget, description: str, extensions: str) -> list[Path]:
+    patterns = " ".join(f"*.{extension}" for extension in extensions.split())
+    names, _ = QFileDialog.getOpenFileNames(
+        parent, "Add files", "", f"{description} ({patterns});;All files (*)"
+    )
+    return [Path(name) for name in names]
+
+
+class FileDrop:
+    """Lets a screen take files that are dropped on it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAcceptDrops(True)
+
+    def add_files(self, files: list[Path]) -> None:
+        raise NotImplementedError
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        self.add_files(
+            [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        )
+        event.acceptProposedAction()
+
+
+class Notice(QWidget):
+    """Says how something went, with a way to the folder when a file was saved."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.folder = Path()
+        self.message = plain_label()
+        self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.show_folder = push_button("Show folder", "highlighted")
+        self.show_folder.clicked.connect(lambda: open_path(self.folder))
+        layout = row(self.message, self.show_folder)
+        layout.setStretchFactor(self.message, 1)
+        self.setLayout(layout)
+
+    def say(self, message: str, folder: Path | None = None) -> None:
+        self.message.setText(message)
+        self.message.setToolTip(message)
+        self.folder = folder or Path()
+        self.show_folder.setVisible(folder is not None)
 
 
 def push_button(text: str, look: str = "", icon: str = "", hint: str = "") -> QPushButton:

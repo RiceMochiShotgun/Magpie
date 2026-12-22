@@ -1,10 +1,13 @@
 import subprocess
+from io import BytesIO
 from pathlib import Path
 
 import imageio_ffmpeg
 import pytest
+from PIL import Image
 
-from magpie.tags import read_name_tags, tags_from_name, write_name_tags
+from magpie.pictures import as_cover
+from magpie.tags import NAME_TAGS, read_cover, read_tags, tags_from_name, write_cover, write_tags
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -45,19 +48,32 @@ def tagged_file(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
 
 
 def test_tags_change_and_come_back_without_touching_the_rest(tagged_file: Path) -> None:
-    before, streams = read_name_tags(tagged_file), contents(tagged_file)
-    assert before == {"title": ["Old"]}
+    before, streams = read_tags(tagged_file, NAME_TAGS), contents(tagged_file)
+    assert before == {"artist": [], "title": ["Old"]}
 
-    write_name_tags(tagged_file, tags_from_name("Björk - Jóga - Live"))
-    assert read_name_tags(tagged_file) == {"artist": ["Björk"], "title": ["Jóga - Live"]}
+    write_tags(tagged_file, tags_from_name("Björk - Jóga - Live"))
+    assert read_tags(tagged_file, NAME_TAGS) == {"artist": ["Björk"], "title": ["Jóga - Live"]}
     details = subprocess.run([FFMPEG, "-i", tagged_file], capture_output=True).stderr.decode()
     assert "Björk" in details
     assert "Kept" in details
     assert contents(tagged_file) == streams
 
-    write_name_tags(tagged_file, before)
-    assert read_name_tags(tagged_file) == before
+    write_tags(tagged_file, before)
+    assert read_tags(tagged_file, NAME_TAGS) == before
     assert contents(tagged_file) == streams
+
+
+def test_every_tag_and_cover_can_be_edited(tagged_file: Path, tmp_path: Path) -> None:
+    picture = tmp_path / "cover.png"
+    Image.new("RGBA", (1600, 900), "red").save(picture)
+    changes = {"album": ["Best of"], "date": ["1999"], "genre": ["House"], "bpm": ["128"]}
+    write_tags(tagged_file, changes)
+    write_cover(tagged_file, as_cover(picture))
+
+    assert read_tags(tagged_file) == {"artist": [], "title": ["Old"], **changes}
+    assert Image.open(BytesIO(read_cover(tagged_file))).size == (1200, 675)
+    write_tags(tagged_file, {"genre": []})
+    assert read_tags(tagged_file)["genre"] == []
 
 
 @pytest.mark.parametrize("name", ["Song", "Non-stop", " - Song", "Artist - "])

@@ -7,7 +7,7 @@ def song(folder: Path, name: str) -> SavedFile:
     path, lyrics = folder / f"{name}.mp3", folder / f"{name}.lrc"
     path.write_text(name)
     lyrics.write_text(name)
-    return SavedFile(path, lyrics)
+    return SavedFile(path)
 
 
 def names(folder: Path) -> list[str]:

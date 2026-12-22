@@ -1,15 +1,13 @@
 import re
-import subprocess
 from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
 from threading import Event
 
-import imageio_ffmpeg
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
-
+from magpie.ffmpeg import length_in_seconds, read_details, run_ffmpeg
 from magpie.files import move_to_folder, unfinished_folder
-from magpie.work import Cancelled, Failed, Progress
+from magpie.pictures import save_picture
+from magpie.work import Cancelled, Progress
 
 
 class Kind(StrEnum):
@@ -23,13 +21,13 @@ MUSIC_TARGETS = ("MP3", "M4A", "Opus", "OGG", "FLAC", "WAV")
 TARGETS = {
     Kind.VIDEO: ("MP4", "MKV", "MOV", "WebM", "GIF", *MUSIC_TARGETS),
     Kind.MUSIC: MUSIC_TARGETS,
-    Kind.PICTURE: ("JPG", "PNG", "WebP", "BMP", "TIFF"),
+    Kind.PICTURE: ("JPG", "PNG", "WebP", "HEIC", "AVIF", "TIFF", "BMP"),
     Kind.SUBTITLES: ("SRT", "VTT", "LRC"),
 }
 SOURCES = {
     Kind.VIDEO: "mp4 mkv mov webm avi wmv flv m4v mpg mpeg ts mts m2ts 3gp ogv gif",
     Kind.MUSIC: "mp3 m4a opus ogg oga flac wav aac wma aiff aif alac ac3 mka",
-    Kind.PICTURE: "jpg jpeg png webp bmp tif tiff ico svg",
+    Kind.PICTURE: "jpg jpeg heic heif avif png webp bmp tif tiff ico svg",
     Kind.SUBTITLES: "srt vtt lrc ass ssa",
 }
 MUSIC_CODECS = {
@@ -41,8 +39,6 @@ MUSIC_CODECS = {
     "WAV": ["pcm_s16le"],
 }
 FORMATS_WITH_COVERS = ("MP3", "M4A", "FLAC")
-PICTURE_QUALITY = 92
-HIDE_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def kind_of(file: Path) -> Kind | None:
@@ -56,33 +52,12 @@ def convert(
     with unfinished_folder(source.parent) as unfinished:
         result = Path(unfinished) / f"{source.stem}.{target.lower()}"
         if kind_of(source) is Kind.PICTURE:
-            convert_picture(source, result)
+            save_picture(source, result)
         else:
             convert_media(source, target, result, on_progress, cancelled)
         if cancelled.is_set():
             raise Cancelled
         return move_to_folder(result, source.parent)
-
-
-def convert_picture(source: Path, result: Path) -> None:
-    reader = QImageReader(str(source))
-    reader.setAutoTransform(True)
-    picture = reader.read()
-    if picture.isNull():
-        raise Failed("This picture can't be read.")
-    if result.suffix in (".jpg", ".bmp"):
-        picture = on_white(picture)
-    if not picture.save(str(result), quality=PICTURE_QUALITY if result.suffix != ".png" else -1):
-        raise Failed("This picture can't be saved in that format.")
-
-
-def on_white(picture: QImage) -> QImage:
-    filled = QImage(picture.size(), QImage.Format.Format_RGB32)
-    filled.fill(QColor("white"))
-    painter = QPainter(filled)
-    painter.drawImage(0, 0, picture)
-    painter.end()
-    return filled
 
 
 def convert_media(
@@ -93,30 +68,8 @@ def convert_media(
     cancelled: Event,
 ) -> None:
     details = read_details(source)
-    seconds = length_in_seconds(details)
-    command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]
-    command += ["-i", str(source), *output_options(source, target, details), str(result)]
-    last_message = ""
-    with subprocess.Popen(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=HIDE_CONSOLE,
-    ) as process:
-        for line in process.stdout:
-            if cancelled.is_set():
-                process.kill()
-                raise Cancelled
-            key, _, value = line.strip().partition("=")
-            if key == "out_time_us" and value.isdigit() and seconds:
-                on_progress(Progress("Converting", min(int(value) / 1_000_000 / seconds, 1)))
-            elif not re.fullmatch(r"\w+=.*", line.strip()):
-                last_message = line.strip()
-    if process.returncode:
-        raise Failed(last_message or "This file can't be converted.")
+    arguments = ["-i", str(source), *output_options(source, target, details), str(result)]
+    run_ffmpeg(arguments, length_in_seconds(details), on_progress, cancelled, "Converting")
 
 
 def output_options(source: Path, target: str, details: str) -> list[str]:
@@ -149,26 +102,3 @@ def output_options(source: Path, target: str, details: str) -> list[str]:
 
 def first_streams() -> list[str]:
     return ["-map", "0:v:0", "-map", "0:a:0?"]
-
-
-def read_details(source: Path) -> str:
-    return subprocess.run(
-        [ffmpeg(), "-hide_banner", "-i", str(source)],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=HIDE_CONSOLE,
-    ).stderr
-
-
-def length_in_seconds(details: str) -> float | None:
-    found = re.search(r"Duration: (\d+):(\d+):([\d.]+)", details)
-    if not found:
-        return None
-    hours, minutes, seconds = map(float, found.groups())
-    return hours * 3600 + minutes * 60 + seconds
-
-
-def ffmpeg() -> str:
-    return imageio_ffmpeg.get_ffmpeg_exe()

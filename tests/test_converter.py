@@ -4,9 +4,12 @@ from threading import Event
 
 import imageio_ffmpeg
 import pytest
+from PIL import ExifTags, Image
 from PySide6.QtGui import QColor, QImage
 
-from magpie.converter import TARGETS, Kind, convert, kind_of, read_details
+from magpie.converter import TARGETS, Kind, convert, kind_of
+from magpie.ffmpeg import read_details
+from magpie.pictures import open_picture
 from magpie.work import Cancelled, Failed, Progress
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -60,7 +63,7 @@ def test_every_offered_format_works(copies: dict[Kind, Path], kind: Kind, target
     assert source.read_bytes() == before
     assert not list(source.parent.glob(".unfinished-*"))
     if kind is Kind.PICTURE:
-        assert QImage(str(result)).size() == QImage(str(source)).size()
+        assert open_picture(result).size == open_picture(source).size
     elif kind is not Kind.SUBTITLES:
         assert "Stream #0:0" in read_details(result)
 
@@ -104,3 +107,22 @@ def test_progress_is_reported(copies: dict[Kind, Path]) -> None:
 def test_unknown_files_are_recognised() -> None:
     assert kind_of(Path("SONG.MP3")) is Kind.MUSIC
     assert kind_of(Path("notes.docx")) is None
+
+
+@pytest.mark.parametrize("extension", ["heic", "avif", "jpg"])
+def test_sideways_phone_photo_comes_out_upright(tmp_path: Path, extension: str) -> None:
+    photo = tmp_path / f"photo.{extension}"
+    details = Image.Exif()
+    details[ExifTags.Base.Orientation] = 6
+    details[ExifTags.Base.Model] = "Phone"
+    Image.new("RGB", (64, 32), "blue").save(photo, exif=details.tobytes())
+    result = open_picture(convert(photo, "JPG", lambda _: None, Event()))
+    assert result.size == (32, 64)
+    assert result.getexif()[ExifTags.Base.Model] == "Phone"
+
+
+@pytest.mark.parametrize("target", TARGETS[Kind.PICTURE])
+def test_photo_without_details_converts(tmp_path: Path, target: str) -> None:
+    photo = tmp_path / "photo.heic"
+    Image.new("RGB", (64, 32), "blue").save(photo)
+    assert open_picture(convert(photo, target, lambda _: None, Event())).size == (64, 32)

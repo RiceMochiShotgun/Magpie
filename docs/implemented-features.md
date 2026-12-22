@@ -1,6 +1,6 @@
 # Implemented features
 
-How the program works today. Ideas live in [future-features.md](future-features.md). Numbers match the ones used there.
+How Magpie works today. Ideas live in [future-features.md](future-features.md). Numbers match the ones used there.
 
 ## Test status
 
@@ -8,7 +8,7 @@ How the program works today. Ideas live in [future-features.md](future-features.
 |---|---|
 | Linux, native Wayland, local test files | works |
 | Real sites such as YouTube, including playlists | **not tested yet** |
-| Windows | **not tested yet** |
+| Windows | automatic tests pass; **not used by hand yet** |
 | Tags, covers and lyrics in Virtual DJ | **not tested yet** |
 | Hearing sound from the player | **not tested yet** |
 
@@ -16,7 +16,7 @@ How the program works today. Ideas live in [future-features.md](future-features.
 
 One window with a sidebar (27) that switches between Download, History and Convert, also with Ctrl+1 to 3. In a narrow window the sidebar shrinks to icons.
 
-The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. For now it installs with uv; the steps are in the app's README. Code paths below are inside `src/magpie/`.
+The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. It runs from a clone of the [repository](https://github.com/RiceMochiShotgun/Magpie): `start.sh` on Linux, `start.bat` on Windows. Code paths below are inside `src/magpie/`.
 
 | Files | Role |
 |---|---|

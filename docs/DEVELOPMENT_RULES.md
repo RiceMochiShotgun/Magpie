@@ -21,10 +21,11 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 
 ## Structure
 
-- `downloader.py` is the only file that touches yt-dlp, and `converter.py` the only one that runs ffmpeg directly. Neither knows about the window.
-- `files.py` names, moves and renames files, and `tags.py` reads and writes artist and title tags. `work.py` holds the progress and errors that both kinds of work share.
-- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py` and `convert_page.py`.
-- Screens share their parts: `cards.py` draws the lists, `jobs.py` runs them one at a time, `player.py` plays files and `widgets.py` builds buttons and layouts.
+- `downloader.py` is the only file that touches yt-dlp, and `ffmpeg.py` the only one that runs ffmpeg directly.
+- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `lyrics.py`, `pictures.py` and `pdf.py`.
+- `files.py` names, moves and renames files, and `tags.py` reads and writes tags and covers. `work.py` holds the progress and errors that both kinds of work share.
+- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `songs_page.py`, `editor_page.py`, `convert_page.py` and `pdf_page.py`. `trim_bar.py` and `video_view.py` belong to the editor.
+- Screens share their parts: `cards.py` draws the lists, `jobs.py` runs them one at a time, `task.py` runs any other slow work, `player.py` plays files and `widgets.py` builds buttons and layouts.
 - `style.py` holds every colour and size.
 - The window is built with Qt (PySide6), which runs natively on Windows and Wayland.
 - `updater.py` keeps yt-dlp current, and `main.py` puts the newest version in place before anything imports it.
@@ -45,7 +46,7 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 - **Everything scales.** Write sizes through `px()` and build layouts with `row()` and `column()`, so they follow the monitor and the zoom.
 - **Show little at once.** A row is a thumbnail, a title, one line of detail and its format. Row actions appear on hover, and thumbnails load only for visible rows.
 - **Hide what does not apply.** Quality shows only for MP4, and renaming only once a file is selected.
-- **Choose with buttons or dropdown menus.** Never make the person type a setting.
+- **Choose with buttons or dropdown menus.** Typing is only for names, tags and an exact BPM.
 - **Smooth:** progress glides, dragging reorders rows live, and the window never freezes while something loads.
 - **Words:** plain and short, in sentence case.
 - **Keyboard works:** paste anywhere to add a link, Delete to remove, Alt with the arrows to move, Ctrl with plus and minus to zoom.

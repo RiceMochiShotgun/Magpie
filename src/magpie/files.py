@@ -34,7 +34,10 @@ def safe_name(text: str) -> str:
 @dataclass(eq=False)
 class SavedFile:
     path: Path
-    lyrics: Path | None = None
+
+    @property
+    def lyrics(self) -> Path:
+        return self.path.with_suffix(LYRICS)
 
     @property
     def name(self) -> str:
@@ -45,10 +48,11 @@ class SavedFile:
         if name in ("", self.name):
             return
         # Virtual DJ finds lyrics by name, so they always move together.
-        suffixes = [self.path.suffix, *([LYRICS] if self.lyrics else [])]
+        lyrics = self.lyrics if self.lyrics.exists() else None
+        suffixes = [self.path.suffix, *([LYRICS] if lyrics else [])]
         only_case_changes = name.lower() == self.name.lower()
         if not only_case_changes:
             name = unused_name(self.path.parent, name, *suffixes)
         self.path = self.path.rename(self.path.with_name(f"{name}{self.path.suffix}"))
-        if self.lyrics and self.lyrics.exists():
-            self.lyrics = self.lyrics.rename(self.lyrics.with_name(f"{name}{LYRICS}"))
+        if lyrics:
+            lyrics.rename(self.lyrics)

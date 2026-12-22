@@ -13,6 +13,11 @@ dependencies = [
     "imageio-ffmpeg",
     "yt-dlp[default]",
     "pyside6-addons>=6.12.1",
+    "numpy>=2.4.6",
+    "pillow>=13.0.0",
+    "pillow-heif>=1.9.0",
+    "pypdf>=7.4.2",
+    "pypdfium2>=5.16.0",
 ]
 
 [project.gui-scripts]

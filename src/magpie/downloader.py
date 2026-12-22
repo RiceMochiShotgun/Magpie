@@ -205,10 +205,9 @@ def keep(finished: Path, folder: Path) -> SavedFile:
     lyrics = next(finished.parent.glob(f"*{LYRICS}"), None)
     suffixes = [finished.suffix, *([LYRICS] if lyrics else [])]
     name = unused_name(folder, finished.stem, *suffixes)
-    return SavedFile(
-        finished.rename(folder / f"{name}{finished.suffix}"),
-        lyrics and lyrics.rename(folder / f"{name}{LYRICS}"),
-    )
+    if lyrics:
+        lyrics.rename(folder / f"{name}{LYRICS}")
+    return SavedFile(finished.rename(folder / f"{name}{finished.suffix}"))
 
 
 def item_options(media: Media) -> dict[str, Any]:

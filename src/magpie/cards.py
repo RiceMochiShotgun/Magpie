@@ -17,6 +17,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
+    QImage,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -68,6 +69,7 @@ class Card:
     actions: Sequence[Action] = (Action.REMOVE,)
     has_failed: bool = False
     is_new_title: bool = False
+    is_new_detail: bool = False
     fraction: float | None = None
     thumbnail: QPixmap | None = None
     has_thumbnail: bool = True
@@ -198,6 +200,23 @@ class CardDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+def fit_thumbnail(picture: bytes | None, pixel_ratio: float) -> QImage:
+    image = QImage.fromData(picture or b"")
+    if image.isNull():
+        return image
+    # Large enough to stay sharp when the window moves to a bigger monitor.
+    detail = min(pixel_ratio * style.LARGEST_SCALE, 4)
+    width, height = round(THUMBNAIL_WIDTH * detail), round(THUMBNAIL_HEIGHT * detail)
+    filled = image.scaled(
+        width,
+        height,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    left, top = (filled.width() - width) // 2, (filled.height() - height) // 2
+    return filled.copy(left, top, width, height)
+
+
 def fill_rounded(painter: QPainter, area: QRect, color: str, radius: int) -> None:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(color))
@@ -244,7 +263,8 @@ def draw_text(painter: QPainter, area: QRect, card: Card, shown_fraction: float)
         painter.drawText(area.left(), line_top + metrics.ascent(), elided)
 
     draw_line(card.title, top, style.ACCENT if card.is_new_title else style.TEXT)
-    draw_line(card.detail, top + line + px(5), style.ACCENT if card.has_failed else style.MUTED)
+    detail_stands_out = card.has_failed or card.is_new_detail
+    draw_line(card.detail, top + line + px(5), style.ACCENT if detail_stands_out else style.MUTED)
 
     if card.fraction is not None:
         track = QRect(area.left(), top + 2 * line + px(13), area.width(), px(4))
@@ -317,12 +337,13 @@ class CardView(QListView):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        first = self.indexAt(QPoint(1, 1)).row()
-        if first < 0:
-            return
-        visible_rows = self.viewport().height() // px(CARD_HEIGHT + CARD_GAP) + 2
-        for item in self.cards.items[first : first + visible_rows]:
+        for item in self.visible_items():
             self.item_visible.emit(item)
+
+    def visible_items(self) -> list:
+        first = self.indexAt(QPoint(1, 1)).row()
+        visible_rows = self.viewport().height() // px(CARD_HEIGHT + CARD_GAP) + 2
+        return self.cards.items[first : first + visible_rows] if first >= 0 else []
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         position = event.position().toPoint()

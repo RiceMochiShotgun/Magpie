@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QStackedLayout,
 )
 
-from magpie.cards import THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, Action, Card
+from magpie.cards import Action, Card, fit_thumbnail
 from magpie.downloader import (
     Choices,
     Format,
@@ -29,7 +29,6 @@ from magpie.downloader import (
 )
 from magpie.files import SavedFile
 from magpie.jobs import Job, JobPage, State
-from magpie.style import LARGEST_SCALE
 from magpie.widgets import column, menu_button, push_button, row, run_in_background
 from magpie.work import Failed, clock
 
@@ -303,20 +302,3 @@ class DownloadPage(JobPage):
     def show_notice(self, message: str) -> None:
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
-
-
-def fit_thumbnail(picture: bytes | None, pixel_ratio: float) -> QImage:
-    image = QImage.fromData(picture or b"")
-    if image.isNull():
-        return image
-    # Large enough to stay sharp when the window moves to a bigger monitor.
-    detail = min(pixel_ratio * LARGEST_SCALE, 4)
-    width, height = round(THUMBNAIL_WIDTH * detail), round(THUMBNAIL_HEIGHT * detail)
-    filled = image.scaled(
-        width,
-        height,
-        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-        Qt.TransformationMode.SmoothTransformation,
-    )
-    left, top = (filled.width() - width) // 2, (filled.height() - height) // 2
-    return filled.copy(left, top, width, height)
