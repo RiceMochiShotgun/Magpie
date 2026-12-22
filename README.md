@@ -4,28 +4,39 @@ Download videos and music, then edit, tag and convert them. Also handles photos 
 
 ## Install
 
-1. Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-   On Debian, also run `sudo apt install libva2 libva-drm2 libva-x11-2 libxcb-cursor0`, which the player and window need. Most desktops already have them.
-2. Run `git clone https://github.com/RiceMochiShotgun/Magpie.git`
-3. Start `start.sh` on Linux or `start.bat` on Windows. The first start downloads everything else, including Python, ffmpeg and Deno.
+- **Windows:** download and open [Magpie-Windows.exe](https://github.com/RiceMochiShotgun/Magpie/releases/latest/download/Magpie-Windows.exe). Windows warns that it doesn't know the publisher, because the installer isn't signed. Click More info, then Run anyway.
+- **Debian and Ubuntu:** download [Magpie-Debian.deb](https://github.com/RiceMochiShotgun/Magpie/releases/latest/download/Magpie-Debian.deb) and run `sudo apt install ./Magpie-Debian.deb` in the folder where you saved it.
 
-To update the app, run `git pull` in its folder and start it again. yt-dlp itself updates on its own and is used the next time the app starts.
+To update, install the newer version the same way. Your settings and history stay. yt-dlp itself updates on its own and is used the next time the app starts.
 
 ## Use
 
-**Download:** pick a format, then paste a link. A playlist link adds every item. Drag rows to reorder them, or click a row's format to change it. Subtitles puts them inside videos and saves an `.lrc` file next to songs, which Virtual DJ shows as lyrics.
+**Download:** pick a format, then paste a link. A playlist link adds every item, and following it lets you fetch only what is new later. The Playlists menu shows the ones you follow and can clear what they remember. Drag rows to reorder them, or click a row's format to change it. Subtitles puts them inside videos and saves an `.lrc` file next to songs, which Virtual DJ shows as lyrics. The speed limit is at the bottom.
 
-**History:** the files from this session. Play them, or select some and press Rename. With several selected you can add text to the start or end, or find and replace. Names that read "Artist - Title" can also fill in the tags.
+**History:** your finished files. It is saved as you go and comes back when you open the app. Play files, rename them or pack them into one ZIP. You can also save the list, load one or clear it, which never deletes files.
 
-**Songs:** drop in songs to find their BPM or timed lyrics, or to edit their tags and cover. Select some to change only those. Nothing is written until you press Save. If a BPM comes out at half or double the real one, fix it under Edit tags, or tap along while the song plays.
+**Editor:** drop in a video or a song.
 
-**Editor:** drop in a video or a song and drag the handles to trim it. Videos can also be cropped, rotated and played from 0.25x to 3x. Songs change tempo without changing pitch, by percentage or to a BPM you type. The result is saved as a new file.
+- *Edit* trims it and changes its volume and speed. Videos can be cropped and rotated, and any picture can be saved as a photo. Songs change tempo without changing pitch, by percentage or to a BPM you type. Default is the song's own BPM at 100%, and you can set it yourself.
+- *Split* cuts it into several files. Chapters appear as ready-made cuts, and you can paste a tracklist.
+- *Subtitles* or *Lyrics* lets you write lines and time them with the T key while it plays. For songs, Find moments adds a numbered line at every drop or other change. In MP3s they are also saved as cue points. To use those in Virtual DJ, set `getCuesFromTags` to Always in its options.
 
-**Convert:** drop in videos, music, pictures or subtitles and pick a format. HEIC and AVIF photos work too. The originals are never changed.
+**Tools:**
 
-**PDF:** drop in PDFs and pictures, then drag pages into order, rotate or delete them. Save everything or just the selected pages as one PDF, as separate PDFs or as pictures.
+- *Songs* finds BPMs and timed lyrics, and edits tags and covers. Nothing is written until you press Save. If a BPM comes out at half or double the real one, fix it under Edit tags, or tap along while the song plays.
+- *Convert* changes the format of videos, music, pictures and subtitles, makes GIFs and shrinks photos. The originals are never changed.
+- *PDF* combines PDFs and pictures. Drag pages into order, rotate or delete them, then save one PDF, separate PDFs or pictures.
 
 Ctrl with plus or minus makes everything larger or smaller, and Ctrl+0 resets it.
+
+## Run from the source
+
+1. Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+   On Debian, also run `sudo apt install libva2 libva-drm2 libva-x11-2 libxcb-cursor0`, which the player and window need. Most desktops already have them.
+2. Run `git clone https://github.com/RiceMochiShotgun/Magpie.git`
+3. Start `start.sh` on Linux or `start.bat` on Windows. The first start downloads everything else.
+
+To update, run `git pull` in its folder and start it again.
 
 ## Develop
 
@@ -35,5 +46,7 @@ uv run pytest
 uv run ruff format
 uv run ruff check
 ```
+
+To publish installers, raise the version in `pyproject.toml` and push a tag such as `v1.0.0`. GitHub then builds, tries and publishes them. `uv run packaging/build.py` builds the one for your own system.
 
 Read the [development rules](docs/DEVELOPMENT_RULES.md) before changing code. The docs also list the [implemented](docs/implemented-features.md) and [future](docs/future-features.md) features.

@@ -22,13 +22,14 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 ## Structure
 
 - `downloader.py` is the only file that touches yt-dlp, and `ffmpeg.py` the only one that runs ffmpeg directly.
-- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `lyrics.py`, `pictures.py` and `pdf.py`.
-- `files.py` names, moves and renames files, and `tags.py` reads and writes tags and covers. `work.py` holds the progress and errors that both kinds of work share.
-- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `songs_page.py`, `editor_page.py`, `convert_page.py` and `pdf_page.py`. `trim_bar.py` and `video_view.py` belong to the editor.
+- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `moments.py`, `cues.py`, `lyrics.py`, `pictures.py` and `pdf.py`.
+- `files.py` names, moves and renames files, and `tags.py` reads and writes tags and covers. `marks.py` reads and writes timed lines, such as lyrics, subtitles and tracklists. `history_file.py` and `playlists.py` remember things between sessions. `work.py` holds the progress and errors that both kinds of work share.
+- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `editor_page.py` and `tools_page.py`, which holds `songs_page.py`, `convert_page.py` and `pdf_page.py`. `edit_panel.py`, `mark_table.py`, `trim_bar.py` and `video_view.py` belong to the editor.
 - Screens share their parts: `cards.py` draws the lists, `jobs.py` runs them one at a time, `task.py` runs any other slow work, `player.py` plays files and `widgets.py` builds buttons and layouts.
 - `style.py` holds every colour and size.
 - The window is built with Qt (PySide6), which runs natively on Windows and Wayland.
 - `updater.py` keeps yt-dlp current, and `main.py` puts the newest version in place before anything imports it.
+- `packaging/` builds the installers with a whole Python inside. It drops the parts of Qt that Magpie doesn't use, so using a new part means adding it to the list in `build.py`.
 - Slow work runs on a worker thread. Only the main thread touches widgets, and workers reach it through Qt signals.
 - Paths use `pathlib`. Ask Qt for system folders and for opening files, so nothing assumes Linux or Windows.
 
@@ -46,7 +47,7 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 - **Everything scales.** Write sizes through `px()` and build layouts with `row()` and `column()`, so they follow the monitor and the zoom.
 - **Show little at once.** A row is a thumbnail, a title, one line of detail and its format. Row actions appear on hover, and thumbnails load only for visible rows.
 - **Hide what does not apply.** Quality shows only for MP4, and renaming only once a file is selected.
-- **Choose with buttons or dropdown menus.** Typing is only for names, tags and an exact BPM.
+- **Choose with buttons or dropdown menus.** Typing is only for names, tags, words, times and an exact BPM.
 - **Smooth:** progress glides, dragging reorders rows live, and the window never freezes while something loads.
 - **Words:** plain and short, in sentence case.
 - **Keyboard works:** paste anywhere to add a link, Delete to remove, Alt with the arrows to move, Ctrl with plus and minus to zoom.
