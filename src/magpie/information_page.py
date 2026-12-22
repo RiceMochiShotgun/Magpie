@@ -133,7 +133,7 @@ class TaggedFile(CardItem):
             is_new_detail=self.is_changed and not self.note,
             has_failed=self.has_problem and bool(self.note),
             badge=f"{bpm_text(bpm)} BPM" if bpm else "",
-            actions=(Action.PLAY, Action.SHOW_FOLDER, Action.REMOVE),
+            actions=(Action.PLAY, Action.SHOW_FOLDER, Action.REMOVE, Action.EDIT),
             thumbnail=self.new_thumbnail or self.thumbnail,
         )
 
@@ -349,6 +349,9 @@ class InformationPage(FileDrop, QWidget):
                 self.player.play(item.file.path)
             case Action.SHOW_FOLDER:
                 open_path(item.file.path.parent)
+            case Action.EDIT:
+                self.view.setCurrentIndex(self.files.index(self.files.items.index(item)))
+                self.edit_tags()
             case Action.REMOVE:
                 self.files.remove(item)
                 self.follow_selection()

@@ -305,26 +305,64 @@ def test_handles_and_clicks_catch_cue_points(song_with_cues: EditorPage) -> None
     assert [cue.seconds for cue in song_with_cues.cues] == [4]
 
 
-def test_scrolling_glides_to_a_whole_bpm(editor: EditorPage, songs: list[Path]) -> None:
-    open_in(editor, songs[0])
-    panel, shown = editor.edit_panel, []
-    panel.use_bpm(100.5)
-    panel.changed.connect(lambda: shown.append(panel.speed * 100.5))
+def test_cue_points_guide_the_splits(song_with_cues: EditorPage) -> None:
+    editor = song_with_cues
+    editor.show_mode(1)
+    bar = editor.trim_bar
+    assert (bar.marks, bar.guides) == ([], [3])
+    for seconds in (2.7, 5):
+        bar.show_position(seconds)
+        editor.add_mark.click()
+    assert bar.marks == [0, 3, 5]
+    drag(bar, 3, 4)
+    assert bar.marks[1] == pytest.approx(4, abs=0.05)
+    drag(bar, 4, 2.98)
+    assert bar.marks == [0, 3, 5]
+
+
+def scroll(editor: EditorPage, notches: int) -> None:
+    field = editor.edit_panel.bpm_field
     wheel = QWheelEvent(
         QPointF(5, 5),
         QPointF(5, 5),
         QPoint(),
-        QPoint(0, 240),
+        QPoint(0, 120 * notches),
         Qt.MouseButton.NoButton,
         Qt.KeyboardModifier.NoModifier,
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
-    QApplication.sendEvent(panel.bpm_field, wheel)
-    wait_until(lambda: not panel.bpm_field.timer.isActive())
-    assert panel.bpm_field.text() in ("102", "103")
-    assert panel.speed * 100.5 == pytest.approx(round(panel.speed * 100.5))
-    assert any(abs(bpm - round(bpm)) > 0.1 for bpm in shown[:-1])
+    QApplication.sendEvent(field, wheel)
+    wait_until(lambda: not field.timer.isActive())
+
+
+def type_bpm(editor: EditorPage, text: str) -> None:
+    field = editor.edit_panel.bpm_field
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, text)
+
+
+def test_scrolling_glides_and_keeps_a_typed_decimal(editor: EditorPage, songs: list[Path]) -> None:
+    open_in(editor, songs[0])
+    panel, shown = editor.edit_panel, []
+    panel.use_bpm(100)
+    panel.changed.connect(lambda: shown.append(panel.speed * 100))
+    scroll(editor, 2)
+    assert panel.bpm_field.text() == "102"
+    assert any(abs(bpm - round(bpm)) > 0.1 for bpm in shown)
+    type_bpm(editor, "135.5")
+    scroll(editor, 1)
+    assert panel.bpm_field.text() == "136.5"
+    scroll(editor, -2)
+    assert panel.bpm_field.text() == "134.5"
+    type_bpm(editor, "136")
+    scroll(editor, 1)
+    assert panel.bpm_field.text() == "137"
+    # Halfway numbers from the slider were not typed.
+    panel.change_speed(1.105)
+    scroll(editor, 1)
+    assert panel.bpm_field.text() in ("111", "112")
 
 
 def test_space_plays_but_still_types(
@@ -402,6 +440,29 @@ def test_pdf_pages_can_be_changed_and_saved(
     page.view.setCurrentIndex(page.pages.index(0))
     page.delete_pages()
     assert len(page.pages.items) == 1
+
+
+def test_double_click_edits_one_file(page: information_page.InformationPage) -> None:
+    page.view.selectAll()
+    place = page.view.visualRect(page.files.index(1)).center()
+    QTest.mouseDClick(page.view.viewport(), Qt.MouseButton.LeftButton, pos=place)
+    assert page.panel.isVisible()
+    assert page.panel.items == [page.files.items[1]]
+
+
+def test_leaving_a_screen_pauses(
+    window: app.Window, songs: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window.show_page(app.SCREEN_NAMES.index("Information"))
+    paused = []
+    for name in ("editor", "history", "information"):
+        page = getattr(window, name)
+        media = page.media if name == "editor" else page.player.media
+        monkeypatch.setattr(media, "pause", lambda name=name: paused.append(name))
+    window.show_page(app.SCREEN_NAMES.index("Information"))
+    assert not paused
+    window.show_page(app.SCREEN_NAMES.index("Tools"))
+    assert paused == ["editor", "history", "information"]
 
 
 def test_removing_a_song_from_the_list_keeps_the_file(

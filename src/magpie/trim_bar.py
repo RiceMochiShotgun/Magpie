@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QKeyEvent,
@@ -9,6 +9,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPaintEvent,
+    QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import QWidget
@@ -21,7 +22,7 @@ HANDLE_WIDTH = 8
 GRAB_DISTANCE = 12
 SHORTEST_SECONDS = 0.1
 NUDGE_SECONDS = 0.1
-SNAP_DISTANCE = 8
+SNAP_DISTANCE = 5
 CLICK_DISTANCE = 4
 
 
@@ -52,10 +53,15 @@ class TrimBar(QWidget):
         self.show_marks([])
 
     def show_marks(
-        self, marks: list[float], movable: Iterable[int] = (), snaps_to: Iterable[float] = ()
+        self,
+        marks: list[float],
+        movable: Iterable[int] = (),
+        snaps_to: Iterable[float] = (),
+        shows_snaps: bool = False,
     ) -> None:
         self.marks, self.movable = marks, set(movable)
         self.snaps_to = list(snaps_to)
+        self.guides = self.snaps_to if shows_snaps else []
         self.update()
 
     def show_wave(self, wave: np.ndarray) -> None:
@@ -145,12 +151,16 @@ class TrimBar(QWidget):
         kept = QRectF(left, 0, right - left, self.height())
         painter.fillRect(kept, QColor(style.SURFACE_SELECTED))
         painter.drawPixmap(0, 0, self.wave_picture())
+        painter.setPen(QPen(QColor(style.ACCENT), px(1), Qt.PenStyle.DashLine))
+        for guide in self.guides:
+            x = self.x_of(guide)
+            painter.drawLine(QPointF(x, 0), QPointF(x, self.height()))
         for mark in self.marks:
             line = QRectF(self.x_of(mark), 0, px(2), self.height())
             painter.fillRect(line, QColor(style.ACCENT))
         painter.fillRect(QRectF(self.x_of(self.position), 0, px(2), self.height()), style.TEXT)
         for x in (left - px(HANDLE_WIDTH), right):
-            painter.fillRect(QRectF(x, 0, px(HANDLE_WIDTH), self.height()), QColor(style.ACCENT))
+            painter.fillRect(QRectF(x, 0, px(HANDLE_WIDTH), self.height()), QColor(style.HANDLE))
 
     def wave_picture(self) -> QPixmap:
         """The wave is drawn again only when it changes, because the position moves all the time."""

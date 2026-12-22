@@ -92,7 +92,8 @@ class Window(QWidget):
 
     def show_page(self, number: int) -> None:
         if number != self.pages.currentIndex():
-            self.editor.media.pause()
+            for player in (self.editor, self.history.player, self.information.player):
+                player.media.pause()
         self.pages.setCurrentIndex(number)
         if self.pages.currentWidget() is self.history:
             self.unseen_files = 0

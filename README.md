@@ -21,9 +21,9 @@ To update, install the newer version the same way. Your settings and history sta
 - *Split* cuts it into several files. Chapters appear as ready-made cuts, and you can paste a tracklist.
 - *Subtitles* or *Lyrics* lets you write lines and time them with the T key while it plays.
 
-*Find cue points* marks the drops and other big changes in a song, on the beat. The slider next to it shows fewer or more, the most important ones first. Click one to play from there, or drag it to another beat. They are saved as lines in the lyrics file, and in MP3s also as cue points for DJ apps. To use those in Virtual DJ, set `getCuesFromTags` to Always in its options.
+*Find cue points* marks the drops and other big changes in a song, on the beat. The slider next to it shows fewer or more, the most important ones first. Click one to play from there, or drag it to another beat. Trim handles and split points snap to them. They are saved as lines in the lyrics file, and in MP3s also as cue points for DJ apps. To use those in Virtual DJ, set `getCuesFromTags` to Always in its options.
 
-**Information:** edits the title, year, cover and other details of songs and videos (MP4, MKV and WebM). For songs it also finds the BPM and timed lyrics. Nothing is written until you press Save. If a BPM comes out at half or double the real one, fix it under Edit, or tap along while the song plays.
+**Information:** edits the title, year, cover and other details of songs and videos (MP4, MKV and WebM). For songs it also finds the BPM and timed lyrics. Nothing is written until you press Save. Double-click a file to edit it. If a BPM comes out at half or double the real one, fix it under Edit, or tap along while the song plays.
 
 **Tools:**
 

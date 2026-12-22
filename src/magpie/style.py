@@ -16,6 +16,8 @@ MUTED = "#8f8f99"
 ACCENT = "#e58b8b"
 ACCENT_HOVER = "#eea0a0"
 ON_ACCENT = "#1c1012"
+# Only for the trim handles, so they stand out from the marks between them.
+HANDLE = "#8bb8e5"
 
 REFERENCE_SCREEN_HEIGHT = 1080
 SMALLEST_SCALE, LARGEST_SCALE = 0.7, 2.5

@@ -64,6 +64,7 @@ EDIT, SPLIT, WORDS = range(3)
 WAVE_COLUMNS = 400
 # Full volume is needed to preview 125%, so everything else plays a little quieter.
 PREVIEW_VOLUME = 0.8
+SNAP_SECONDS = 0.5
 
 
 class EditorPage(FileDrop, QWidget):
@@ -406,7 +407,10 @@ class EditorPage(FileDrop, QWidget):
         marks = [mark for mark in self.shown_marks() if mark.seconds is not None]
         movable = [place for place, mark in enumerate(marks) if self.mode == SPLIT or mark.is_found]
         self.trim_bar.show_marks(
-            [mark.seconds for mark in marks], movable, [cue.seconds for cue in self.cues]
+            [mark.seconds for mark in marks],
+            movable,
+            [cue.seconds for cue in self.cues],
+            shows_snaps=self.mode == SPLIT,
         )
         self.words.show_position(self.trim_bar.position)
         self.refresh_controls()
@@ -422,6 +426,9 @@ class EditorPage(FileDrop, QWidget):
         now = Mark(round(self.trim_bar.position, 2), "")
         marks = list(self.table.marks)
         if self.mode == SPLIT:
+            near = [cue for cue in self.cues if abs(cue.seconds - now.seconds) <= SNAP_SECONDS]
+            if near:
+                now = Mark(min(near, key=lambda cue: abs(cue.seconds - now.seconds)).seconds, "")
             if not marks and now.seconds > self.trim_bar.start:
                 marks.append(Mark(self.trim_bar.start, ""))
             self.parts.replace_marks([*marks, now])

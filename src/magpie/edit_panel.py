@@ -22,7 +22,10 @@ SHAPES = {"Off": None, "Free": None, "16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 
 
 
 class ScrollField(QLineEdit):
-    """A number that glides along with the mouse wheel and then settles on a whole one."""
+    """A number that glides along with the mouse wheel and then settles.
+
+    That is on a whole number, unless one with a decimal was typed. Then it keeps the decimal.
+    """
 
     scrolled = Signal(float)
 
@@ -30,8 +33,13 @@ class ScrollField(QLineEdit):
         super().__init__(toolTip="Type a number or scroll here")
         self.value = self.goal = 0.0
         self.last_scroll = 0.0
+        self.decimal = 0.0
         self.timer = QTimer(self, interval=GLIDE_MILLISECONDS)
         self.timer.timeout.connect(self.glide)
+
+    def keep_decimal_of(self, number: float) -> None:
+        self.timer.stop()
+        self.decimal = number % 1
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if self.isReadOnly() or not self.text():
@@ -46,7 +54,7 @@ class ScrollField(QLineEdit):
     def glide(self) -> None:
         has_stopped = monotonic() - self.last_scroll > SECONDS_UNTIL_SETTLED
         if has_stopped:
-            self.goal = float(round(self.goal))
+            self.goal = round(self.goal - self.decimal) + self.decimal
         self.value += (self.goal - self.value) * GLIDE_SHARE
         if has_stopped and abs(self.goal - self.value) < SMALLEST_GLIDE:
             self.value = self.goal
@@ -119,8 +127,8 @@ class EditPanel(QWidget):
         self.default_field.editingFinished.connect(self.use_default)
 
     def open_for(self, is_video: bool, bpm: float | None) -> None:
-        self.bpm_field.timer.stop()
         self.is_video, self.bpm = is_video, bpm
+        self.bpm_field.keep_decimal_of(bpm or 0)
         self.default_field.hide()
         self.speed_slider.blockSignals(True)
         limits = (SLOWEST, FASTEST) if is_video else (SLOWEST_TEMPO, FASTEST_TEMPO)
@@ -139,16 +147,17 @@ class EditPanel(QWidget):
     def use_bpm(self, bpm: float) -> None:
         """Takes the BPM of the song at 100% and leaves the speed alone."""
         self.bpm = bpm
+        self.bpm_field.keep_decimal_of(bpm)
         self.bpm_field.clearFocus()
         self.change_speed(self.speed)
 
     def use_normal_speed(self) -> None:
-        self.bpm_field.timer.stop()
+        self.bpm_field.keep_decimal_of(self.bpm or 0)
         self.bpm_field.clearFocus()
         self.change_speed(1.0)
 
     def use_target_bpm(self, text: str) -> None:
-        self.bpm_field.timer.stop()
+        self.bpm_field.keep_decimal_of(float(text or 0))
         if self.bpm:
             speed = float(text or 0) / self.bpm
             if SLOWEST_TEMPO <= speed * 100 <= FASTEST_TEMPO:

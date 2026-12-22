@@ -54,6 +54,7 @@ class Action(Enum):
     SHOW_FOLDER = ("Show folder", "folder")
     RETRY = ("Try again", "retry")
     REMOVE = ("Remove from list", "remove")
+    EDIT = ("Edit", "edit")
 
     def __init__(self, label: str, icon_name: str) -> None:
         self.label = label
@@ -187,8 +188,8 @@ class CardDelegate(QStyledItemDelegate):
             style.icon("grip").paint(painter, grip)
 
         actions = action_areas(area, card)
-        if hovered:
-            for action, place in actions.items():
+        for action, place in actions.items():
+            if hovered or action is Action.EDIT:
                 style.icon(action.icon_name).paint(painter, centred_icon(place))
         shows_badge = not hovered or len(actions) == 1
         if shows_badge:
@@ -386,8 +387,11 @@ class CardView(QListView):
             self.request_main_action(item)
 
     def request_main_action(self, item: CardItem) -> None:
-        if item.card().actions[0] is Action.PLAY:
-            self.action_requested.emit(item, Action.PLAY)
+        actions = item.card().actions
+        for action in (Action.EDIT, Action.PLAY):
+            if action in actions:
+                self.action_requested.emit(item, action)
+                return
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         item = self.currentIndex().data(Qt.ItemDataRole.UserRole)

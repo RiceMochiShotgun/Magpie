@@ -42,7 +42,7 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 ## App style
 
 - **Sleek and dark, always.** Near-black background, slightly lighter surfaces, no hard borders.
-- **Pastel red is the only highlight.** It marks the main button, the current choice, progress and problems. Everything else is neutral grey.
+- **Pastel red is the only highlight.** It marks the main button, the current choice, progress and problems. Everything else is neutral grey, except the trim handles, which are pastel blue to stand out from cue points.
 - **One job per screen.** The sidebar switches between them, and each has one main button.
 - **Everything scales.** Write sizes through `px()` and build layouts with `row()` and `column()`, so they follow the monitor and the zoom.
 - **Show little at once.** A row is a thumbnail, a title, one line of detail and its format. Row actions appear on hover, and thumbnails load only for visible rows.
