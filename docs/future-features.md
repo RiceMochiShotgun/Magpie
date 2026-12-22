@@ -22,16 +22,6 @@ Everything agreed so far, apart from "Later", is built and described in [impleme
 - [ ] Find the BPM of a few real songs whose tempo is known, and see whether Virtual DJ keeps it.
 - [ ] Convert HEIC photos from a real phone.
 
-## Building now
-
-Man gave the go-ahead on 2026-12-22, after dropping automatic chapters.
-
-- **89. Cue points in Split.** Songs show their cue points while splitting. A split part snaps to one that is very close.
-- **90. Scrolling keeps the decimal.** After typing 135.5, each notch gives 136.5, 137.5 and so on, until a whole number is typed. This replaces settling on a whole number (78) when the typed BPM has a decimal.
-- **91. Trim handles in their own colour.** The handles at both ends look different from cue points, lyrics and split parts. Suggested: a pastel blue.
-- **92. From Information to the Editor.** Double-clicking an item opens it in the Editor, and each item has an edit button on the right.
-- **93. Pause when leaving.** A playing song pauses when another screen is opened.
-
 ## Later
 
 From man's first list.

@@ -95,7 +95,7 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 
 ## Information
 
-**85, 86. Songs and videos.** Add files with the button, by dropping them, or from History. The fields follow the kind of file, and files of both kinds selected together show only the fields they share. The buttons act on the selected files, or on all of them if none is selected. Results wait as unsaved changes until Save, which changes the files themselves; Discard drops them.
+**85, 86. Songs and videos.** Add files with the button, by dropping them, or from History. The fields follow the kind of file, and files of both kinds selected together show only the fields they share. The buttons act on the selected files, or on all of them if none is selected. Double-clicking a file, pressing Enter or the pencil on its right opens its fields on the same screen (92). Results wait as unsaved changes until Save, which changes the files themselves; Discard drops them.
 
 | Kind | Files | Fields |
 |---|---|---|
@@ -110,14 +110,14 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 
 ## Editor
 
-**62. Video and song editor.** Opens one file at a time. Results are saved next to it as new files. Only two things are written to the original song: a default BPM typed by hand, and the cue points. The Editor has three parts: Edit, Split, and Subtitles or Lyrics. The spacebar plays and pauses (88), except while typing.
+**62. Video and song editor.** Opens one file at a time. Results are saved next to it as new files. Only two things are written to the original song: a default BPM typed by hand, and the cue points. The Editor has three parts: Edit, Split, and Subtitles or Lyrics. The spacebar plays and pauses (88), except while typing. Leaving the screen pauses the song or video, and it stays paused on return (93). The players in History and Information do the same.
 
 ### Edit
 
-- **Trim (84):** drag the two handles, which snap to a cue point that is very close, or press "Start here" and "End here" while playing.
+- **Trim (84, 91):** drag the two pastel blue handles, which snap to a cue point that is very close, or press "Start here" and "End here" while playing.
 - **Speed and tempo (64):** videos from 0.25x to 3x, songs from 50% to 200% without changing the pitch. The slider moves freely and snaps near every 0.25 step. "Back to 100%" (74) resets the tempo of a song and nothing else.
 - **Smooth tempo (77):** songs keep playing without a gap while the tempo changes.
-- **BPM (78):** typing a BPM changes the tempo to reach it. Scrolling over the field glides there and settles on a whole number.
+- **BPM (78):** typing a BPM changes the tempo to reach it. Scrolling over the field glides there and settles on a whole number. After a decimal such as 135.5 is typed, scrolling keeps that decimal until a whole number is typed (90).
 - **Default BPM (76):** the song's own BPM at 100%. Magpie fills it in and rounds down. "Default" lets the user type another, decimals included. That leaves the speed alone and is saved in the song's tags right away. An extra tag, `chosenbpm`, marks typed decimals so they survive reopening, also in M4A, which can only hold whole BPMs.
 - **Volume (63):** 0% to 125%. Above 100% a limiter prevents distortion.
 - **Crop and rotate, videos only:** free, 16:9, 9:16, 4:3 or 1:1, and quarter turns.
@@ -127,6 +127,8 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 Edited songs keep their tags and cover, and the `.lrc` timing follows. The BPM tag becomes the default times the speed. Edited videos keep their subtitles only at normal speed.
 
 ### Split
+
+**89. Cue points.** A song's cue points appear as dashed lines. Dragged cuts snap to one that is very close, and new cuts snap to one within half a second.
 
 **68, 18, 69. Multiple cuts.** Parts are marked while playing, or with T, and can be moved. Chapters in the file appear as ready-made parts, and a pasted tracklist with times names them. Every part is saved as its own file in a new folder. Split songs get artist, title, album and track number, and no BPM tag, because songs on an album rarely share a tempo.
 
@@ -189,7 +191,7 @@ Everything else works offline.
 
 ## Tools and updates
 
-**23. Installers.** A Windows `.exe`, which needs no administrator, and a Debian `.deb`, both built and attached to each release on the repository's releases page. The first release isn't published yet. Python, ffmpeg and Deno are inside. The Windows one isn't signed, so Windows warns about an unknown publisher.
+**23. Installers.** A Windows `.exe`, which needs no administrator, and a Debian `.deb`, both built and attached to each release on the repository's releases page. Version 1.0.0 is published there. Python, ffmpeg and Deno are inside. The Windows one isn't signed, so Windows warns about an unknown publisher.
 
 **9. Tools set up automatically.** ffmpeg and Deno, the JavaScript runtime, install with the app. ffprobe is not included; the tests so far didn't need it.
 
