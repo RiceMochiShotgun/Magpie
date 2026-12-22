@@ -1,0 +1,36 @@
+[project]
+name = "magpie"
+version = "0.1.0"
+description = "Download, play, rename and convert videos and music."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mutagen",
+    "packaging",
+    "pyside6-essentials",
+    "requests",
+    "deno",
+    "imageio-ffmpeg",
+    "yt-dlp[default]",
+    "pyside6-addons>=6.12.1",
+]
+
+[project.gui-scripts]
+magpie = "magpie.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-xdist>=3.9.0",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ANN"]
