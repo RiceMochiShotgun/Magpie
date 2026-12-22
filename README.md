@@ -47,6 +47,6 @@ uv run ruff format
 uv run ruff check
 ```
 
-To publish installers, raise the version in `pyproject.toml` and push a tag such as `v1.0.0`. GitHub then builds, tries and publishes them. `uv run packaging/build.py` builds the one for your own system.
+To publish installers, raise the version in `pyproject.toml` and publish a release on GitHub with a new tag such as `v1.0.0`. GitHub then builds the installers, tries them and adds them to it. `uv run packaging/build.py` builds the one for your own system.
 
 Read the [development rules](docs/DEVELOPMENT_RULES.md) before changing code. The docs also list the [implemented](docs/implemented-features.md) and [future](docs/future-features.md) features.

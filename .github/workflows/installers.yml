@@ -57,6 +57,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" Magpie-* --repo "$GITHUB_REPOSITORY" --title "Magpie ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Add the installers to the release, which may have been written by hand already
+        run: |
+          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --title "Magpie ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" Magpie-* --clobber
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
