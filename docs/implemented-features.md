@@ -11,19 +11,24 @@ How Magpie works today. Ideas live in [future-features.md](future-features.md). 
 | Windows | automatic tests pass; **not used by hand yet** |
 | Tags, covers and lyrics in Virtual DJ | **not tested yet** |
 | Hearing sound from the player | **not tested yet** |
+| Finding lyrics on LRCLIB | works |
+| BPM on real songs, HEIC photos from a real phone | **not tested yet** |
 
 ## Overview
 
-One window with a sidebar (27) that switches between Download, History and Convert, also with Ctrl+1 to 3. In a narrow window the sidebar shrinks to icons.
+One window with a sidebar (27) that switches between Download, History, Songs, Editor, Convert and PDF, also with Ctrl+1 to 6. In a narrow window the sidebar shrinks to icons.
 
 The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. It runs from a clone of the [repository](https://github.com/RiceMochiShotgun/Magpie): `start.sh` on Linux, `start.bat` on Windows. Code paths below are inside `src/magpie/`.
 
 | Files | Role |
 |---|---|
 | `main.py`, `app.py`, `updater.py` | start, window with sidebar and zoom, yt-dlp updates |
-| `download_page.py`, `history_page.py`, `convert_page.py`, `player.py` | the screens |
-| `downloader.py`, `converter.py`, `files.py`, `tags.py` | downloading, converting, safe names and renaming, tags |
-| `jobs.py`, `work.py` | the queue shared by Download and Convert |
+| `download_page.py`, `history_page.py`, `songs_page.py`, `editor_page.py`, `convert_page.py`, `pdf_page.py` | the screens |
+| `player.py`, `trim_bar.py`, `video_view.py` | playing, trimming and cropping controls |
+| `downloader.py`, `converter.py`, `editing.py`, `pdf.py`, `pictures.py` | the work behind Download, Convert, Editor, PDF and pictures |
+| `tags.py`, `lyrics.py`, `tempo.py` | tags and covers, lyrics, BPM |
+| `files.py`, `ffmpeg.py` | safe names and renaming, running ffmpeg |
+| `jobs.py`, `task.py`, `work.py` | the queue shared by Download and Convert, other background work |
 | `cards.py`, `widgets.py`, `style.py` | rows, small building blocks, colours and scaling |
 
 ## Download
@@ -72,6 +77,29 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 
 **7. Show folder.** Each row can open its folder.
 
+**Open in.** Sends the selected files to Songs, Editor or Convert.
+
+## Songs
+
+Add songs with the button, by dropping them, or from History. It takes MP3, M4A, Opus, OGG, FLAC and MP4. The buttons act on the selected songs, or on all of them if none is selected. Results wait as unsaved changes until Save, which changes the songs themselves; Discard drops them.
+
+**61. Find BPM.** Listens to the first two and a half minutes, without the internet, and gives a tempo between 60 and 200. It was exact on 18 of 22 computer-made loops and gave half or double on the other 4. Half, Double, tapping along and typing fix a wrong result. M4A and MP4 files can only store a whole number.
+
+**34. Find lyrics.** Looks up timed lyrics on [LRCLIB](https://lrclib.net) and saves a `.lrc` with the song's name. It sends only the artist and title, needs an artist, and accepts lyrics only if their length is within 3 seconds of the song's. Songs that already have lyrics are skipped.
+
+**37. Tag editor.** Edits artist, title, album, year, genre, BPM and cover, for one song or the same field of many at once.
+
+## Editor
+
+**62. Video and song editor.** Opens one file at a time and saves the result next to it as a new file ending in "(edited)". The original never changes.
+
+- **Trim:** drag the two handles, or press "Start here" and "End here" while playing.
+- **Crop and rotate, videos only:** free, 16:9, 9:16, 4:3 or 1:1, and quarter turns.
+- **Video speed:** 0.25x to 3x in steps of 0.25.
+- **Song tempo:** 50% to 200% without changing the pitch, or type a target BPM.
+
+Songs keep their tags and cover, and the BPM tag and `.lrc` timing follow the edit. Edited videos are saved as MP4 and keep their subtitles only at normal speed.
+
 ## Convert
 
 **31. File converter.** Add files with the button or by dropping them on the screen, then pick a format. Results are saved next to the originals, which are never changed.
@@ -80,16 +108,31 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 |---|---|
 | Videos | MP4, MKV, MOV, WebM, GIF, or any music format |
 | Music | MP3, M4A, Opus, OGG, FLAC, WAV |
-| Pictures | JPG, PNG, WebP, BMP, TIFF |
+| Pictures, including HEIC and AVIF | JPG, PNG, WebP, HEIC, AVIF, BMP, TIFF |
 | Subtitles | SRT, VTT, LRC |
 
-Documents such as Word and PDF aren't supported. When a video's streams already fit the new format, they are copied without losing quality.
+**49. Photos.** Phone photos come out upright and keep their details, such as the date, except as BMP.
+
+Documents such as Word aren't supported; PDFs have their own screen. When a video's streams already fit the new format, they are copied without losing quality.
+
+## PDF
+
+**47. PDF editor.** Add PDFs and pictures, and their pages appear together. Drag pages to reorder them, rotate them or delete them. Save all or only the selected pages as one PDF, one PDF per page, or PNG pictures. Pictures become A4 pages. Password-protected files are refused with a message.
 
 ## Look and size
 
 Dark with pastel red highlights; the rules are in [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md).
 
 **26. Smooth scaling.** Follows the system's scaling, grows on taller monitors and adjusts when the window moves between monitors. Ctrl with plus or minus zooms, Ctrl+0 resets, and the zoom is remembered.
+
+## What goes online
+
+- Links added on Download: their site is contacted for the preview, then for the download.
+- Find lyrics: artist and title go to LRCLIB.
+- Each launch: PyPI is checked for a newer yt-dlp.
+- The start script downloads the parts Magpie needs when they are missing or changed.
+
+Everything else works offline.
 
 ## Tools and updates
 
