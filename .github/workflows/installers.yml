@@ -4,6 +4,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Tag of an existing release to add the installers to
+        required: false
 
 permissions:
   contents: read
@@ -49,7 +53,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,8 +63,9 @@ jobs:
           merge-multiple: true
       - name: Add the installers to the release, which may have been written by hand already
         run: |
-          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --title "Magpie ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" Magpie-* --clobber
+          gh release view "$TAG" || gh release create "$TAG" --title "Magpie ${TAG#v}" --generate-notes
+          gh release upload "$TAG" Magpie-* --clobber
         env:
+          TAG: ${{ inputs.release || github.ref_name }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

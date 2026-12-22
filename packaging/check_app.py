@@ -17,14 +17,15 @@ from magpie.app import Window
 from magpie.editing import Edit, save_edit
 from magpie.ffmpeg import ffmpeg
 
-assert Path(sys.prefix) in Path(magpie.__file__).parents, "This isn't the installed Magpie"
+is_installed = Path(sys.prefix) in Path(magpie.__file__).parents
+assert is_installed or "--source" in sys.argv, "This isn't the installed Magpie"
 application = QApplication([])
 folder = Path(tempfile.mkdtemp())
 clip = folder / "clip.mp4"
 sources = ("-f", "lavfi", "-i", "testsrc=duration=2", "-f", "lavfi", "-i", "sine=duration=2")
 subprocess.run([ffmpeg(), "-loglevel", "error", *sources, clip], check=True)
 subprocess.run([find_deno_bin(), "--version"], check=True)
-song = save_edit(clip, Edit(0, 1), "MP3", lambda _: None, Event())
+song = save_edit(clip, Edit(0, 1), "MP3", [], lambda _: None, Event())
 assert song.stat().st_size > 1000
 assert QSslSocket.supportsSsl()
 
