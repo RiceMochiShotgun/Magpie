@@ -15,9 +15,10 @@ TIME = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 
 
 def find_lyrics(artist: str, title: str, seconds: float) -> str:
-    song = {"track_name": VIDEO_NOTES.sub("", title)}
-    if artist:
-        song["artist_name"] = artist
+    if not artist:
+        # A title alone often matches someone else's song.
+        raise Failed("Add the artist first to find lyrics.")
+    song = {"artist_name": artist, "track_name": VIDEO_NOTES.sub("", title)}
     try:
         response = requests.get(LYRICS_SITE, params=song, timeout=TIMEOUT_SECONDS)
         response.raise_for_status()

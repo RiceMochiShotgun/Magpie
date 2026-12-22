@@ -72,6 +72,12 @@ def test_lyrics_match_the_length_of_the_song(lyrics_site: list[dict]) -> None:
         find_lyrics("A", "Song", 100)
 
 
+def test_lyrics_need_an_artist(lyrics_site: list[dict]) -> None:
+    with pytest.raises(Failed, match="artist"):
+        find_lyrics("", "Song", 200)
+    assert not lyrics_site
+
+
 def test_lyrics_follow_a_cut_and_a_new_tempo() -> None:
     words = "[ar:A]\n[00:05.00]Cut\n[00:10.00][01:10.00]Kept\n[02:00.00]Cut\n"
     assert retime(words, start=8, end=100, speed=2) == "[ar:A]\n[00:01.00][00:31.00]Kept\n"
