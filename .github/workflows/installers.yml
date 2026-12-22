@@ -3,7 +3,7 @@ name: Installers
 on:
   push:
     tags: ["v*"]
-    branches: [installers]
+  workflow_dispatch:
 
 permissions:
   contents: read
