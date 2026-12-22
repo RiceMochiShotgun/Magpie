@@ -9,7 +9,8 @@ from magpie.converter import GIF_PICTURE, MUSIC_CODECS, Kind, kind_of, output_op
 from magpie.ffmpeg import length_in_seconds, read_details, read_sound, run_ffmpeg
 from magpie.files import SavedFile, move_to_folder, safe_name, unfinished_folder, unused_name
 from magpie.lyrics import retime
-from magpie.marks import Mark, as_srt
+from magpie.marks import Mark, as_lyrics, as_srt
+from magpie.serato import can_hold_cues, write_cues
 from magpie.tags import (
     EDITABLE_TAGS,
     SUFFIXES,
@@ -63,12 +64,29 @@ class Part:
     end: float
 
 
-def save_edit(source: Path, edit: Edit, target: str, report: Report, cancelled: Event) -> Path:
+def save_edit(
+    source: Path, edit: Edit, target: str, words: list[Mark], report: Report, cancelled: Event
+) -> Path:
     name = f"{source.stem} (edited)"
     tags = source_tags(source)
     if bpm := edit.bpm or read_bpm(tags):
         tags["bpm"] = [bpm_text(bpm * edit.speed)]
-    return save_piece(source, edit, target, name, tags, source.parent, report, cancelled)
+    saved = save_piece(source, edit, target, name, tags, source.parent, report, cancelled)
+    if words and kind_of(saved) is Kind.MUSIC:
+        keep_words(saved, words, edit)
+    return saved
+
+
+def keep_words(saved: Path, words: list[Mark], edit: Edit) -> None:
+    """Moves the lines and cue points to where they are in the new song."""
+    moved = [
+        replace(word, seconds=(word.seconds - edit.start) / edit.speed)
+        for word in words
+        if word.seconds is not None and edit.start <= word.seconds < edit.end
+    ]
+    SavedFile(saved).lyrics.write_text(as_lyrics(moved), encoding="utf-8")
+    if can_hold_cues(saved):
+        write_cues(saved, [word for word in moved if word.is_found])
 
 
 def save_parts(

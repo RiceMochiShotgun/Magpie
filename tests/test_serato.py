@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from mutagen.id3 import ID3
 
-from magpie.cues import FRAME, Entry, as_frame, read_entries, read_own_cues, write_cues
 from magpie.ffmpeg import ffmpeg
 from magpie.marks import Mark
+from magpie.serato import FRAME, Entry, as_frame, read_entries, read_own_cues, write_cues
 from magpie.work import Failed
 
 
@@ -30,8 +30,8 @@ def test_cues_from_other_programs_stay(song: Path) -> None:
     tags.add(as_frame(others))
     tags.save(song)
 
-    moments = [Mark(number, str(number), change=number) for number in range(1, 11)]
-    assert write_cues(song, moments) == 7
+    cues = [Mark(number, str(number), change=number) for number in range(1, 11)]
+    assert write_cues(song, cues) == 7
     entries = read_entries(ID3(song))
     assert entries[:3] == others
     assert [entry.slot for entry in entries[3:]] == [0, 1, 3, 4, 5, 6, 7]

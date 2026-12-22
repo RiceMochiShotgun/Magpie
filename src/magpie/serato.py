@@ -50,13 +50,13 @@ def read_own_cues(song: Path) -> list[float]:
     return [struct.unpack_from(CUE, entry.data)[1] / 1000 for entry in entries if entry.is_own]
 
 
-def write_cues(song: Path, moments: list[Mark]) -> int:
+def write_cues(song: Path, points: list[Mark]) -> int:
     """Replaces the cue points saved here before and leaves every other one alone."""
     tags = read_id3(song)
     before = read_entries(tags)
     kept = [entry for entry in before if not entry.is_own]
     free = [slot for slot in SLOTS if slot not in {entry.slot for entry in kept}]
-    largest = sorted(moments, key=lambda mark: -mark.change)[: len(free)]
+    largest = sorted(points, key=lambda mark: -mark.change)[: len(free)]
     chosen = sorted(largest, key=lambda mark: mark.seconds)
     added = [cue_entry(slot, mark) for slot, mark in zip(free, chosen, strict=False)]
     if [*kept, *added] != before:

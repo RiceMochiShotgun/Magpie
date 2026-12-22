@@ -1,6 +1,16 @@
+from collections.abc import Iterable
+
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPaintEvent
+from PySide6.QtGui import (
+    QColor,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPixmap,
+)
 from PySide6.QtWidgets import QWidget
 
 from magpie import style
@@ -11,6 +21,8 @@ HANDLE_WIDTH = 8
 GRAB_DISTANCE = 12
 SHORTEST_SECONDS = 0.1
 NUDGE_SECONDS = 0.1
+SNAP_DISTANCE = 8
+CLICK_DISTANCE = 4
 
 
 class TrimBar(QWidget):
@@ -18,6 +30,7 @@ class TrimBar(QWidget):
 
     trimmed = Signal(float)
     mark_moved = Signal(int, float)
+    mark_clicked = Signal(int)
     sought = Signal(float)
 
     def __init__(self) -> None:
@@ -25,7 +38,11 @@ class TrimBar(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.held: str | int = ""
+        self.pressed_x = 0.0
+        self.is_dragging = False
         self.last_held = "start"
+        self.drawn_wave = QPixmap()
+        self.drawn_looks: tuple = ()
         self.reset(0)
 
     def reset(self, seconds: float) -> None:
@@ -34,13 +51,15 @@ class TrimBar(QWidget):
         self.wave = np.zeros(0)
         self.show_marks([])
 
-    def show_marks(self, marks: list[float], can_move: bool = False) -> None:
-        self.marks = marks
-        self.marks_can_move = can_move
+    def show_marks(
+        self, marks: list[float], movable: Iterable[int] = (), snaps_to: Iterable[float] = ()
+    ) -> None:
+        self.marks, self.movable = marks, set(movable)
+        self.snaps_to = list(snaps_to)
         self.update()
 
     def show_wave(self, wave: np.ndarray) -> None:
-        self.wave = wave
+        self.wave, self.drawn_looks = wave, ()
         self.update()
 
     def show_position(self, seconds: float) -> None:
@@ -70,31 +89,41 @@ class TrimBar(QWidget):
             "start": abs(x - self.x_of(self.start) + px(HANDLE_WIDTH) / 2),
             "end": abs(x - self.x_of(self.end) - px(HANDLE_WIDTH) / 2),
         }
-        if self.marks_can_move:
-            distances |= {place: abs(x - self.x_of(mark)) for place, mark in enumerate(self.marks)}
+        distances |= {place: abs(x - self.x_of(self.marks[place])) for place in self.movable}
         nearest = min(distances, key=distances.get)
         return nearest if distances[nearest] <= px(GRAB_DISTANCE) else None
 
+    def snapped(self, seconds: float) -> float:
+        nearest = min(self.snaps_to, key=lambda other: abs(other - seconds), default=seconds)
+        is_close = abs(self.x_of(nearest) - self.x_of(seconds)) <= px(SNAP_DISTANCE)
+        return nearest if is_close else seconds
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        handle = self.handle_at(event.position().x())
+        self.pressed_x = event.position().x()
+        self.is_dragging = False
+        handle = self.handle_at(self.pressed_x)
         self.held = "position" if handle is None else handle
         self.mouseMoveEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         x = event.position().x()
+        if self.held == "":
+            is_free = self.handle_at(x) is None
+            self.setCursor(Qt.CursorShape.ArrowCursor if is_free else Qt.CursorShape.SizeHorCursor)
+            return
         if self.held == "position":
             self.sought.emit(self.seconds_at(x))
-        elif isinstance(self.held, int):
-            self.mark_moved.emit(self.held, self.seconds_at(x))
-        elif self.held:
-            self.move_handle(self.held, self.seconds_at(x))
-        else:
-            shape = (
-                Qt.CursorShape.SizeHorCursor if self.handle_at(x) else Qt.CursorShape.ArrowCursor
-            )
-            self.setCursor(shape)
+            return
+        self.is_dragging = self.is_dragging or abs(x - self.pressed_x) >= px(CLICK_DISTANCE)
+        if isinstance(self.held, int):
+            if self.is_dragging:
+                self.mark_moved.emit(self.held, self.seconds_at(x))
+        elif self.is_dragging:
+            self.move_handle(self.held, self.snapped(self.seconds_at(x)))
 
     def mouseReleaseEvent(self, _: QMouseEvent) -> None:
+        if isinstance(self.held, int) and not self.is_dragging:
+            self.mark_clicked.emit(self.held)
         self.held = ""
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -115,13 +144,26 @@ class TrimBar(QWidget):
         left, right = self.x_of(self.start), self.x_of(self.end)
         kept = QRectF(left, 0, right - left, self.height())
         painter.fillRect(kept, QColor(style.SURFACE_SELECTED))
-        self.paint_wave(painter)
+        painter.drawPixmap(0, 0, self.wave_picture())
         for mark in self.marks:
             line = QRectF(self.x_of(mark), 0, px(2), self.height())
             painter.fillRect(line, QColor(style.ACCENT))
         painter.fillRect(QRectF(self.x_of(self.position), 0, px(2), self.height()), style.TEXT)
         for x in (left - px(HANDLE_WIDTH), right):
             painter.fillRect(QRectF(x, 0, px(HANDLE_WIDTH), self.height()), QColor(style.ACCENT))
+
+    def wave_picture(self) -> QPixmap:
+        """The wave is drawn again only when it changes, because the position moves all the time."""
+        looks = (self.size(), self.devicePixelRatioF(), self.start, self.end, id(self.wave))
+        if looks != self.drawn_looks:
+            self.drawn_wave = QPixmap(self.size() * self.devicePixelRatioF())
+            self.drawn_wave.setDevicePixelRatio(self.devicePixelRatioF())
+            self.drawn_wave.fill(Qt.GlobalColor.transparent)
+            with QPainter(self.drawn_wave) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                self.paint_wave(painter)
+            self.drawn_looks = looks
+        return self.drawn_wave
 
     def paint_wave(self, painter: QPainter) -> None:
         middle, tallest = self.height() / 2, self.height() * 0.42

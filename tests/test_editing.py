@@ -41,7 +41,7 @@ def video(tmp_path: Path) -> Path:
 def save(file: Path, edit: Edit, target: str = "") -> Path:
     before = file.read_bytes()
     target = target or ("MP4" if kind_of(file) is Kind.VIDEO else target_for_song(file))
-    saved = save_edit(file, edit, target, lambda _: None, Event())
+    saved = save_edit(file, edit, target, [], lambda _: None, Event())
     assert file.read_bytes() == before
     return saved
 
@@ -89,7 +89,7 @@ def test_impossible_and_cancelled_edits_leave_nothing(video: Path) -> None:
     cancelled = Event()
     cancelled.set()
     with pytest.raises(Cancelled):
-        save_edit(video, Edit(0, 8), "MP4", lambda _: None, cancelled)
+        save_edit(video, Edit(0, 8), "MP4", [], lambda _: None, cancelled)
     assert list(video.parent.iterdir()) == [video]
 
 

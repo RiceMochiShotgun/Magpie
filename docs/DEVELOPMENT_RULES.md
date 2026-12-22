@@ -22,10 +22,10 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 ## Structure
 
 - `downloader.py` is the only file that touches yt-dlp, and `ffmpeg.py` the only one that runs ffmpeg directly.
-- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `moments.py`, `cues.py`, `lyrics.py`, `pictures.py` and `pdf.py`.
+- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `cue_points.py`, `serato.py`, `video_tags.py`, `lyrics.py`, `pictures.py` and `pdf.py`.
 - `files.py` names, moves and renames files, and `tags.py` reads and writes tags and covers. `marks.py` reads and writes timed lines, such as lyrics, subtitles and tracklists. `history_file.py` and `playlists.py` remember things between sessions. `work.py` holds the progress and errors that both kinds of work share.
-- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `editor_page.py` and `tools_page.py`, which holds `songs_page.py`, `convert_page.py` and `pdf_page.py`. `edit_panel.py`, `mark_table.py`, `trim_bar.py` and `video_view.py` belong to the editor.
-- Screens share their parts: `cards.py` draws the lists, `jobs.py` runs them one at a time, `task.py` runs any other slow work, `player.py` plays files and `widgets.py` builds buttons and layouts.
+- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `editor_page.py`, `information_page.py` and `tools_page.py`, which holds `convert_page.py` and `pdf_page.py`. `edit_panel.py`, `mark_table.py`, `trim_bar.py` and `video_view.py` belong to the editor.
+- Screens share their parts: `cards.py` draws the lists, `jobs.py` runs them one at a time, `task.py` runs any other slow work, `player.py` plays files, `song_player.py` plays songs in the editor through `stretch.py` so their tempo can change without a gap, and `widgets.py` builds buttons and layouts.
 - `style.py` holds every colour and size.
 - The window is built with Qt (PySide6), which runs natively on Windows and Wayland.
 - `updater.py` keeps yt-dlp current, and `main.py` puts the newest version in place before anything imports it.

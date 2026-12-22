@@ -1,3 +1,4 @@
+import math
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -17,6 +18,10 @@ CHAPTER = re.compile(
 NUMBERING = re.compile(r"^\d{1,3}[.)]\s+")
 
 
+# Cue points with this change are never hidden.
+ALWAYS_KEPT = math.inf
+
+
 @dataclass(frozen=True)
 class Mark:
     """A moment in a file with its text, or a line that still needs its moment."""
@@ -24,12 +29,16 @@ class Mark:
     seconds: float | None
     text: str
     end: float | None = None
-    # How clearly the song changes here, for moments that Magpie found itself.
+    # How clearly the song changes here, for cue points that Magpie found itself.
     change: float = 0
 
     @property
     def is_found(self) -> bool:
         return self.change > 0
+
+    def kept(self) -> "Mark":
+        """The same mark, but a cue point is never hidden again, because someone changed it."""
+        return replace(self, change=ALWAYS_KEPT) if self.is_found else self
 
 
 def in_order(marks: list[Mark]) -> list[Mark]:
@@ -42,6 +51,11 @@ def numbered(marks: list[Mark]) -> list[Mark]:
         replace(mark, text=str(place)) if not mark.text or mark.text.isdigit() else mark
         for place, mark in enumerate(in_order(marks), start=1)
     ]
+
+
+def with_numbered_cue_points(marks: list[Mark]) -> list[Mark]:
+    cue_points = numbered([mark for mark in marks if mark.is_found])
+    return in_order([*(mark for mark in marks if not mark.is_found), *cue_points])
 
 
 def parse_clock(text: str) -> float | None:

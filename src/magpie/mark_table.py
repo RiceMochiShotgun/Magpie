@@ -18,7 +18,7 @@ class MarkTable(QTableWidget):
     """Moments in a file with a name or a line of text, both editable in place."""
 
     edited = Signal()
-    chosen = Signal(float)
+    chosen = Signal(int)
 
     def __init__(self, hint: str) -> None:
         super().__init__(0, 2)
@@ -58,15 +58,15 @@ class MarkTable(QTableWidget):
             return
         mark, text = self.marks[item.row()], item.text().strip()
         if item.column() == 1:
-            mark = replace(mark, text=text)
+            mark = replace(mark, text=text).kept()
         elif (seconds := parse_clock(text)) is not None:
-            mark = replace(mark, seconds=seconds, end=None)
+            mark = replace(mark, seconds=seconds, end=None).kept()
         self.marks[item.row()] = mark
         self.replace_marks(self.marks)
 
     def choose(self, row: int, _: int) -> None:
         if self.marks[row].seconds is not None:
-            self.chosen.emit(self.marks[row].seconds)
+            self.chosen.emit(row)
 
     def selected_rows(self) -> list[int]:
         return sorted(index.row() for index in self.selectionModel().selectedRows())

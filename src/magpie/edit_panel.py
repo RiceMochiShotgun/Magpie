@@ -1,5 +1,7 @@
-from PySide6.QtCore import QRegularExpression, Signal
-from PySide6.QtGui import QRegularExpressionValidator
+from time import monotonic
+
+from PySide6.QtCore import QRegularExpression, QTimer, Signal
+from PySide6.QtGui import QRegularExpressionValidator, QWheelEvent
 from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
 
 from magpie import style
@@ -10,7 +12,46 @@ from magpie.widgets import column, menu_button, plain_label, push_button, row
 SLOWEST, FASTEST = 25, 300
 SLOWEST_TEMPO, FASTEST_TEMPO = 50, 200
 LOUDEST = 125
+# Qt counts a wheel in eighths of a degree. One notch changes the tempo by one beat a minute.
+DEGREES_PER_NOTCH = 120
+GLIDE_MILLISECONDS = 16
+GLIDE_SHARE = 0.2
+SMALLEST_GLIDE = 0.02
+SECONDS_UNTIL_SETTLED = 0.35
 SHAPES = {"Off": None, "Free": None, "16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 3, "1:1": 1}
+
+
+class ScrollField(QLineEdit):
+    """A number that glides along with the mouse wheel and then settles on a whole one."""
+
+    scrolled = Signal(float)
+
+    def __init__(self) -> None:
+        super().__init__(toolTip="Type a number or scroll here")
+        self.value = self.goal = 0.0
+        self.last_scroll = 0.0
+        self.timer = QTimer(self, interval=GLIDE_MILLISECONDS)
+        self.timer.timeout.connect(self.glide)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if self.isReadOnly() or not self.text():
+            return
+        if not self.timer.isActive():
+            self.value = self.goal = float(self.text())
+            self.timer.start()
+        self.goal += event.angleDelta().y() / DEGREES_PER_NOTCH
+        self.last_scroll = monotonic()
+        event.accept()
+
+    def glide(self) -> None:
+        has_stopped = monotonic() - self.last_scroll > SECONDS_UNTIL_SETTLED
+        if has_stopped:
+            self.goal = float(round(self.goal))
+        self.value += (self.goal - self.value) * GLIDE_SHARE
+        if has_stopped and abs(self.goal - self.value) < SMALLEST_GLIDE:
+            self.value = self.goal
+            self.timer.stop()
+        self.scrolled.emit(self.value)
 
 
 class EditPanel(QWidget):
@@ -33,7 +74,7 @@ class EditPanel(QWidget):
         self.volume_slider = SnapSlider(0, LOUDEST, 25)
         self.volume_text = plain_label()
         self.bpm_name = QLabel("BPM")
-        self.bpm_field = QLineEdit()
+        self.bpm_field = ScrollField()
         number = QRegularExpression(r"\d{1,3}(\.\d?)?")
         self.find_bpm = push_button("Find BPM", hint="Set the tempo by BPM instead")
         self.normal_speed = push_button("Back to 100%", "quiet", hint="Undo the change of tempo")
@@ -72,11 +113,13 @@ class EditPanel(QWidget):
         self.speed_slider.valueChanged.connect(lambda value: self.change_speed(value / 100))
         self.volume_slider.valueChanged.connect(self.change_volume)
         self.bpm_field.textEdited.connect(self.use_target_bpm)
+        self.bpm_field.scrolled.connect(self.scroll_to_bpm)
         self.normal_speed.clicked.connect(self.use_normal_speed)
         self.default_button.clicked.connect(self.type_default)
         self.default_field.editingFinished.connect(self.use_default)
 
     def open_for(self, is_video: bool, bpm: float | None) -> None:
+        self.bpm_field.timer.stop()
         self.is_video, self.bpm = is_video, bpm
         self.default_field.hide()
         self.speed_slider.blockSignals(True)
@@ -100,14 +143,21 @@ class EditPanel(QWidget):
         self.change_speed(self.speed)
 
     def use_normal_speed(self) -> None:
+        self.bpm_field.timer.stop()
         self.bpm_field.clearFocus()
         self.change_speed(1.0)
 
     def use_target_bpm(self, text: str) -> None:
+        self.bpm_field.timer.stop()
         if self.bpm:
             speed = float(text or 0) / self.bpm
             if SLOWEST_TEMPO <= speed * 100 <= FASTEST_TEMPO:
                 self.change_speed(speed)
+
+    def scroll_to_bpm(self, bpm: float) -> None:
+        slowest, fastest = (self.bpm * limit / 100 for limit in (SLOWEST_TEMPO, FASTEST_TEMPO))
+        self.bpm_field.clearFocus()
+        self.change_speed(min(max(bpm, slowest), fastest) / self.bpm)
 
     def type_default(self) -> None:
         self.default_field.setText(bpm_text(self.bpm) if self.bpm else "")

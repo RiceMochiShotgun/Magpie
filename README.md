@@ -15,15 +15,18 @@ To update, install the newer version the same way. Your settings and history sta
 
 **History:** your finished files. It is saved as you go and comes back when you open the app. Play files, rename them or pack them into one ZIP. You can also save the list, load one or clear it, which never deletes files.
 
-**Editor:** drop in a video or a song.
+**Editor:** drop in a video or a song. The spacebar plays and pauses.
 
-- *Edit* trims it and changes its volume and speed. Videos can be cropped and rotated, and any picture can be saved as a photo. Songs change tempo without changing pitch, by percentage or to a BPM you type. Default is the song's own BPM at 100%, and you can set it yourself.
+- *Edit* trims it and changes its volume and speed. Videos can be cropped and rotated, and any picture can be saved as a photo. Songs change tempo without changing pitch, by percentage or to a BPM you type or scroll to. Default is the song's own BPM at 100%, and you can set it yourself.
 - *Split* cuts it into several files. Chapters appear as ready-made cuts, and you can paste a tracklist.
-- *Subtitles* or *Lyrics* lets you write lines and time them with the T key while it plays. For songs, Find moments adds a numbered line at every drop or other change. In MP3s they are also saved as cue points. To use those in Virtual DJ, set `getCuesFromTags` to Always in its options.
+- *Subtitles* or *Lyrics* lets you write lines and time them with the T key while it plays.
+
+*Find cue points* marks the drops and other big changes in a song, on the beat. The slider next to it shows fewer or more, the most important ones first. Click one to play from there, or drag it to another beat. They are saved as lines in the lyrics file, and in MP3s also as cue points for DJ apps. To use those in Virtual DJ, set `getCuesFromTags` to Always in its options.
+
+**Information:** edits the title, year, cover and other details of songs and videos (MP4, MKV and WebM). For songs it also finds the BPM and timed lyrics. Nothing is written until you press Save. If a BPM comes out at half or double the real one, fix it under Edit, or tap along while the song plays.
 
 **Tools:**
 
-- *Songs* finds BPMs and timed lyrics, and edits tags and covers. Nothing is written until you press Save. If a BPM comes out at half or double the real one, fix it under Edit tags, or tap along while the song plays.
 - *Convert* changes the format of videos, music, pictures and subtitles, makes GIFs and shrinks photos. The originals are never changed.
 - *PDF* combines PDFs and pictures. Drag pages into order, rotate or delete them, then save one PDF, separate PDFs or pictures.
 

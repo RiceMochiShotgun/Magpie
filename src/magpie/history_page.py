@@ -16,8 +16,9 @@ from magpie.cards import Action, Card, CardItem, CardView
 from magpie.files import SavedFile, pack_files, safe_name
 from magpie.history_file import Entry, read_history, write_history
 from magpie.player import Player
-from magpie.tags import NAME_TAGS, SUFFIXES, TagError, Tags, read_tags, tags_from_name, write_tags
+from magpie.tags import NAME_TAGS, TagError, Tags, read_tags, tags_from_name, write_tags
 from magpie.task import Task
+from magpie.video_tags import KNOWN_SUFFIXES
 from magpie.widgets import Notice, column, menu_button, open_path, plain_label, push_button, row
 from magpie.work import Failed
 
@@ -208,7 +209,7 @@ class HistoryPage(QWidget):
         menu = self.open_in.menu()
         menu.clear()
         for screen, fits in (
-            ("Songs", bool(files) and all(file.suffix.lower() in SUFFIXES for file in files)),
+            ("Information", bool(files) and all(f.suffix.lower() in KNOWN_SUFFIXES for f in files)),
             ("Editor", len(files) == 1),
             ("Convert", bool(files)),
         ):

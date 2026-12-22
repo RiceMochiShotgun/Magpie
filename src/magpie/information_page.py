@@ -7,14 +7,14 @@ from PySide6.QtCore import QRegularExpression, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QSizePolicy, QStackedLayout, QWidget
 
+from magpie import video_tags
 from magpie.cards import Action, Card, CardItem, CardView, fit_thumbnail
-from magpie.converter import SOURCES, Kind
+from magpie.converter import SOURCES, Kind, kind_of
 from magpie.files import SavedFile
 from magpie.lyrics import find_lyrics
 from magpie.pictures import as_cover
 from magpie.player import Player
 from magpie.tags import (
-    EDITABLE_TAGS,
     SUFFIXES,
     TagError,
     Tags,
@@ -30,6 +30,7 @@ from magpie.tags import (
 )
 from magpie.task import Task
 from magpie.tempo import TapTempo, find_tempo
+from magpie.video_tags import KNOWN_SUFFIXES
 from magpie.widgets import (
     FileDrop,
     Notice,
@@ -42,7 +43,7 @@ from magpie.widgets import (
 )
 from magpie.work import Failed
 
-LABELS = {
+SONG_LABELS = {
     "artist": "Artist",
     "title": "Title",
     "album": "Album",
@@ -50,14 +51,22 @@ LABELS = {
     "genre": "Genre",
     "bpm": "BPM",
 }
+VIDEO_LABELS = {
+    "artist": "Creator",
+    "title": "Title",
+    "date": "Year",
+    "genre": "Genre",
+    "description": "Description",
+}
+LABELS = SONG_LABELS | VIDEO_LABELS
 
 
-class Song(CardItem):
-    """A song with the changes that aren't saved yet."""
+class TaggedFile(CardItem):
+    """A song or video with the changes that aren't saved yet."""
 
     def __init__(self, file: SavedFile) -> None:
         self.file = file
-        self.tags: Tags = {name: [] for name in EDITABLE_TAGS}
+        self.tags: Tags = {name: [] for name in LABELS}
         self.seconds = 0.0
         self.thumbnail: QPixmap | None = None
         self.new_thumbnail: QPixmap | None = None
@@ -70,6 +79,18 @@ class Song(CardItem):
         self.new_cover: bytes | None = None
         self.new_lyrics: str | None = None
         self.new_thumbnail = None
+
+    @property
+    def is_video(self) -> bool:
+        return kind_of(self.file.path) is Kind.VIDEO
+
+    @property
+    def can_have_cover(self) -> bool:
+        return self.file.path.suffix.lower() in SUFFIXES
+
+    @property
+    def labels(self) -> dict[str, str]:
+        return VIDEO_LABELS if self.is_video else SONG_LABELS
 
     @property
     def is_changed(self) -> bool:
@@ -97,7 +118,8 @@ class Song(CardItem):
 
     def save(self) -> None:
         if self.new_tags:
-            write_tags(self.file.path, self.new_tags)
+            write = write_tags if self.can_have_cover else video_tags.write_video_tags
+            write(self.file.path, self.new_tags)
         if self.new_cover:
             write_cover(self.file.path, self.new_cover)
         if self.new_lyrics:
@@ -116,24 +138,24 @@ class Song(CardItem):
         )
 
     def describe_changes(self) -> str:
-        names = [LABELS[name] for name in LABELS if name in self.new_tags]
+        names = [self.labels[name] for name in self.labels if name in self.new_tags]
         names += ["Cover"] * bool(self.new_cover) + ["Lyrics"] * bool(self.new_lyrics)
         return f"Not saved yet: {', '.join(names)}" if names else ""
 
     def describe_tags(self) -> str:
         details = [self.text(name) for name in ("album", "date", "genre")]
         details.append("with lyrics" if self.file.lyrics.exists() else "")
-        return "  ·  ".join(filter(None, details)) or "No album, year or genre"
+        return "  ·  ".join(filter(None, details)) or "No details yet"
 
 
 class TagPanel(QFrame):
-    """Edits the tags of one song, or the same tag of many songs at once."""
+    """Edits the tags of one file, or the same tag of many files at once."""
 
     edited = Signal()
 
     def __init__(self) -> None:
         super().__init__(objectName="panel")
-        self.songs: list[Song] = []
+        self.items: list[TaggedFile] = []
         self.taps = TapTempo()
         self.title = plain_label(name="title")
         self.done = push_button("", "quiet", "remove", "Close")
@@ -144,15 +166,17 @@ class TagPanel(QFrame):
         self.double = push_button("Double")
         self.tap = push_button("Tap", hint="Tap along with the beat")
         self.cover = push_button("Choose cover")
-        labelled = {
-            name: column(QLabel(LABELS[name]), field, gap=4) for name, field in self.fields.items()
-        }
+        self.names = {name: QLabel() for name in LABELS}
+        labelled = {name: QWidget() for name in LABELS}
+        for name, field in self.fields.items():
+            column(self.names[name], field, parent=labelled[name], gap=4)
+        self.labelled = labelled
         numbers = row(self.half, self.double, self.tap, None, self.cover)
         column(
             row(self.title, None, self.done),
             row_of(labelled["artist"], labelled["title"]),
             row_of(labelled["album"], labelled["date"], labelled["genre"]),
-            row_of(labelled["bpm"], column(None, numbers)),
+            row_of(labelled["bpm"], labelled["description"], column(None, numbers)),
             parent=self,
             gap=8,
             margin=14,
@@ -166,34 +190,42 @@ class TagPanel(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.hide()
 
-    def show_songs(self, songs: list[Song]) -> None:
-        self.songs = songs
-        self.title.setText(songs[0].file.name if len(songs) == 1 else f"{len(songs)} songs")
+    def show_items(self, items: list[TaggedFile]) -> None:
+        self.items = items
+        self.title.setText(items[0].file.name if len(items) == 1 else f"{len(items)} files")
+        # Songs and videos chosen together only show what both have.
+        shared = [item.labels for item in items]
+        for name, label in self.names.items():
+            label.setText(shared[0].get(name, ""))
+            self.labelled[name].setVisible(all(name in labels for labels in shared))
+        for button in (self.half, self.double, self.tap):
+            button.setVisible(not any(item.is_video for item in items))
+        self.cover.setVisible(all(item.can_have_cover for item in items))
         self.refresh()
 
     def refresh(self) -> None:
         for name, field in self.fields.items():
-            texts = {song.text(name) for song in self.songs}
+            texts = {item.text(name) for item in self.items}
             is_same = len(texts) == 1
             if not field.hasFocus() or is_same:
                 shown = texts.pop() if is_same else ""
                 if shown != field.text():
                     field.setText(shown)
             field.setPlaceholderText("" if is_same else "Different for each")
-        has_bpm = any(read_bpm(song.current_tags) for song in self.songs)
+        has_bpm = any(read_bpm(item.current_tags) for item in self.items)
         self.half.setEnabled(has_bpm)
         self.double.setEnabled(has_bpm)
 
     def change(self, name: str, text: str) -> None:
-        for song in self.songs:
-            song.change(name, text)
+        for item in self.items:
+            item.change(name, text)
         self.refresh()
         self.edited.emit()
 
     def multiply_bpm(self, factor: float) -> None:
-        for song in self.songs:
-            if bpm := read_bpm(song.current_tags):
-                song.change("bpm", bpm_text(bpm * factor))
+        for item in self.items:
+            if bpm := read_bpm(item.current_tags):
+                item.change("bpm", bpm_text(bpm * factor))
         self.refresh()
         self.edited.emit()
 
@@ -209,29 +241,29 @@ def row_of(*columns: object) -> object:
     return arranged
 
 
-class SongsPage(FileDrop, QWidget):
+class InformationPage(FileDrop, QWidget):
     about_to_change = Signal(list)
 
     def __init__(self) -> None:
         super().__init__()
         self.view = CardView(multiselect=True)
-        self.songs = self.view.cards
+        self.files = self.view.cards
         self.player = Player(shows_video=False)
         self.panel = TagPanel()
         self.loading, self.finding, self.saving = Task(), Task(), Task()
-        self.to_load: list[Song] = []
+        self.to_load: list[TaggedFile] = []
 
-        self.add = push_button("Add songs")
+        self.add = push_button("Add files")
         self.find_bpm = push_button("Find BPM")
         self.find_lyrics = push_button("Find lyrics")
-        self.edit = push_button("Edit tags")
+        self.edit = push_button("Edit")
         self.stop = push_button("Stop")
         self.hint = QLabel()
         self.notice = Notice()
         self.discard = push_button("Discard", "quiet")
         self.save = push_button("Save", "primary")
         self.empty = QLabel(
-            "Drop songs here to find their BPM and lyrics or edit their tags",
+            "Drop songs or videos here to edit their information",
             alignment=Qt.AlignmentFlag.AlignCenter,
         )
         self.list_area = QStackedLayout()
@@ -262,33 +294,34 @@ class SongsPage(FileDrop, QWidget):
         self.discard.clicked.connect(self.discard_changes)
         self.save.clicked.connect(self.save_changes)
         self.panel.cover.clicked.connect(self.choose_cover)
-        self.panel.edited.connect(self.refresh_songs)
+        self.panel.edited.connect(self.refresh_items)
         self.view.action_requested.connect(self.perform)
         self.view.selection_changed.connect(self.follow_selection)
         self.loading.reported.connect(self.receive_details)
         self.loading.finished.connect(self.load_next)
         self.finding.reported.connect(self.receive_found)
-        self.finding.finished.connect(self.refresh_songs)
+        self.finding.finished.connect(self.refresh_items)
         self.saving.reported.connect(self.receive_saved)
         self.saving.finished.connect(self.report_saved)
 
     # Adding
 
     def choose_files(self) -> None:
-        self.add_files(pick_files(self, "Songs", " ".join(s[1:] for s in SUFFIXES)))
+        extensions = " ".join(suffix[1:] for suffix in KNOWN_SUFFIXES)
+        self.add_files(pick_files(self, "Songs and videos", extensions))
 
     def add_files(self, files: list[Path]) -> None:
-        self.add_songs([SavedFile(file) for file in files])
+        self.add_items([SavedFile(file) for file in files])
 
-    def add_songs(self, files: list[SavedFile]) -> None:
-        known = {song.file.path for song in self.songs.items}
+    def add_items(self, files: list[SavedFile]) -> None:
+        known = {item.file.path for item in self.files.items}
         added, skipped = [], []
         for file in files:
-            if file.path.suffix.lower() not in SUFFIXES or not file.path.is_file():
+            if file.path.suffix.lower() not in KNOWN_SUFFIXES or not file.path.is_file():
                 skipped.append(file.path.name)
             elif file.path not in known:
-                added.append(Song(file))
-        self.songs.extend(added)
+                added.append(TaggedFile(file))
+        self.files.extend(added)
         self.to_load += added
         self.notice.say(f"Can't add {', '.join(skipped)}" if skipped else "")
         if not self.loading.is_running:
@@ -296,77 +329,80 @@ class SongsPage(FileDrop, QWidget):
 
     def load_next(self) -> None:
         if self.to_load:
-            songs, self.to_load = self.to_load, []
-            self.loading.start(load_songs, songs, self.devicePixelRatioF())
+            items, self.to_load = self.to_load, []
+            self.loading.start(load_items, items, self.devicePixelRatioF())
         self.refresh_controls()
 
-    def receive_details(self, details: tuple[Song, Tags, float, QImage] | tuple[Song, str]) -> None:
-        song, *found = details
+    def receive_details(self, details: tuple) -> None:
+        item, *found = details
         if len(found) == 1:
-            song.tell(found[0], is_problem=True)
+            item.tell(found[0], is_problem=True)
         else:
-            song.tags, song.seconds, picture = found
-            song.thumbnail = None if picture.isNull() else QPixmap.fromImage(picture)
-        self.songs.refresh(song)
+            item.tags, item.seconds, picture = found
+            item.thumbnail = None if picture.isNull() else QPixmap.fromImage(picture)
+        self.files.refresh(item)
 
-    def perform(self, song: Song, action: Action) -> None:
+    def perform(self, item: TaggedFile, action: Action) -> None:
         match action:
             case Action.PLAY:
-                self.player.play(song.file.path)
+                self.player.shows_video = item.is_video
+                self.player.play(item.file.path)
             case Action.SHOW_FOLDER:
-                open_path(song.file.path.parent)
+                open_path(item.file.path.parent)
             case Action.REMOVE:
-                self.songs.remove(song)
+                self.files.remove(item)
                 self.follow_selection()
 
     # Finding
 
-    def targets(self) -> list[Song]:
-        return self.view.selected_items() or list(self.songs.items)
+    def targets(self) -> list[TaggedFile]:
+        """The songs to look things up for, because videos have no BPM or lyrics."""
+        chosen = self.view.selected_items() or self.files.items
+        return [item for item in chosen if not item.is_video]
 
-    def find(self, look: Callable[[Song], object]) -> None:
-        songs = self.targets()
-        for song in songs:
-            song.tell("Waiting")
-        self.finding.start(look_through, songs, look)
-        self.refresh_songs()
+    def find(self, look: Callable[[TaggedFile], object]) -> None:
+        items = self.targets()
+        for item in items:
+            item.tell("Waiting")
+        self.finding.start(look_through, items, look)
+        self.refresh_items()
 
-    def receive_found(self, found: tuple[Song, object]) -> None:
-        song, result = found
+    def receive_found(self, found: tuple[TaggedFile, object]) -> None:
+        item, result = found
         match result:
             case Failed():
-                song.tell(str(result), is_problem=True)
-            case float() if bpm_text(result) == song.text("bpm"):
-                song.tell("The BPM was already right")
+                item.tell(str(result), is_problem=True)
+            case float() if bpm_text(result) == item.text("bpm"):
+                item.tell("The BPM was already right")
             case float():
-                song.change("bpm", bpm_text(result))
+                item.change("bpm", bpm_text(result))
             case str():
-                song.tell("")
-                song.new_lyrics = result
+                item.tell("")
+                item.new_lyrics = result
             case _:
-                song.tell("Looking")
-        self.refresh_songs()
+                item.tell("Looking")
+        self.refresh_items()
 
     def stop_finding(self) -> None:
         self.finding.cancel()
-        for song in self.songs.items:
-            if song.note in ("Waiting", "Looking"):
-                song.tell("")
-        self.refresh_songs()
+        for item in self.files.items:
+            if item.note in ("Waiting", "Looking"):
+                item.tell("")
+        self.refresh_items()
 
     # Editing
 
     def edit_tags(self) -> None:
         if not self.view.selected_items():
             self.view.selectAll()
-        self.panel.show_songs(self.view.selected_items())
+        self.panel.show_items(self.view.selected_items())
         self.panel.show()
         self.panel.fields["artist"].setFocus()
         self.refresh_controls()
 
     def follow_selection(self) -> None:
         if selected := self.view.selected_items():
-            self.panel.show_songs(selected)
+            self.panel.show_items(selected)
         else:
             self.panel.hide()
         self.refresh_controls()
@@ -382,68 +418,70 @@ class SongsPage(FileDrop, QWidget):
             self.notice.say(str(error))
             return
         thumbnail = QPixmap.fromImage(fit_thumbnail(cover, self.devicePixelRatioF()))
-        for song in self.panel.songs:
-            song.new_cover, song.new_thumbnail = cover, thumbnail
-            song.tell("")
-        self.refresh_songs()
+        for item in self.panel.items:
+            item.new_cover, item.new_thumbnail = cover, thumbnail
+            item.tell("")
+        self.refresh_items()
 
     # Saving
 
-    def changed_songs(self) -> list[Song]:
-        return [song for song in self.songs.items if song.is_changed]
+    def changed_items(self) -> list[TaggedFile]:
+        return [item for item in self.files.items if item.is_changed]
 
     def discard_changes(self) -> None:
-        for song in self.changed_songs():
-            song.discard()
-            song.tell("")
-        self.refresh_songs()
+        for item in self.changed_items():
+            item.discard()
+            item.tell("")
+        self.refresh_items()
 
     def save_changes(self) -> None:
-        songs = self.changed_songs()
-        self.about_to_change.emit([song.file.path for song in songs])
-        self.saving.start(save_songs, songs)
+        items = self.changed_items()
+        self.about_to_change.emit([item.file.path for item in items])
+        self.saving.start(save_items, items)
         self.refresh_controls()
 
-    def receive_saved(self, saved: tuple[Song, str]) -> None:
-        song, problem = saved
+    def receive_saved(self, saved: tuple[TaggedFile, str]) -> None:
+        item, problem = saved
         if problem:
-            song.tell(problem, is_problem=True)
+            item.tell(problem, is_problem=True)
         else:
-            song.tags = song.current_tags
-            song.thumbnail = song.new_thumbnail or song.thumbnail
-            song.discard()
-            song.tell("")
-        self.refresh_songs()
+            item.tags = item.current_tags
+            item.thumbnail = item.new_thumbnail or item.thumbnail
+            item.discard()
+            item.tell("")
+        self.refresh_items()
 
     def report_saved(self, count: int) -> None:
-        self.notice.say(f"Saved {count} {'song' if count == 1 else 'songs'}" if count else "")
-        self.refresh_songs()
+        self.notice.say(f"Saved {count} {'file' if count == 1 else 'files'}" if count else "")
+        self.refresh_items()
 
     # Showing
 
-    def refresh_songs(self) -> None:
-        self.songs.refresh_all()
-        if self.panel.songs:
+    def refresh_items(self) -> None:
+        self.files.refresh_all()
+        if self.panel.items:
             self.panel.refresh()
         self.refresh_controls()
 
     def refresh_controls(self) -> None:
-        count, selected = len(self.songs.items), len(self.view.selected_items())
-        changed = len(self.changed_songs())
+        count, selected = len(self.files.items), len(self.view.selected_items())
+        changed = len(self.changed_items())
         is_finding, is_saving = self.finding.is_running, self.saving.is_running
         is_busy = is_finding or is_saving or self.loading.is_running
         self.list_area.setCurrentWidget(self.view if count else self.empty)
+        self.edit.setVisible(count > 0 and not is_finding)
+        for button in (self.find_bpm, self.find_lyrics):
+            button.setVisible(bool(self.targets()) and not is_finding)
         for button in (self.find_bpm, self.find_lyrics, self.edit):
-            button.setVisible(count > 0 and not is_finding)
             button.setEnabled(not is_busy)
         self.panel.setEnabled(not is_saving)
         self.stop.setVisible(is_finding)
-        self.hint.setText(f"{selected} selected" if selected else f"For all {count} songs")
+        self.hint.setText(f"{selected} selected" if selected else f"For all {count} files")
         self.hint.setVisible(count > 1)
         self.discard.setVisible(changed > 0 and not is_busy)
         self.save.setVisible(count > 0)
         self.save.setEnabled(changed > 0 and not is_busy)
-        self.save.setText(f"Save {changed} songs" if changed > 1 else "Save")
+        self.save.setText(f"Save {changed} files" if changed > 1 else "Save")
 
     def rescale(self) -> None:
         self.view.scheduleDelayedItemsLayout()
@@ -458,55 +496,58 @@ class SongsPage(FileDrop, QWidget):
 # These run on worker threads.
 
 
-def load_songs(
-    songs: list[Song], pixel_ratio: float, report: Callable[[object], None], cancelled: Event
+def load_items(
+    items: list[TaggedFile], pixel_ratio: float, report: Callable[[object], None], cancelled: Event
 ) -> None:
-    for song in songs:
+    for item in items:
         if cancelled.is_set():
             return
-        file = song.file.path
+        file = item.file.path
         try:
+            if not item.can_have_cover:
+                report((item, video_tags.read_video_tags(file, tuple(LABELS)), 0.0, QImage()))
+                continue
             picture = fit_thumbnail(read_cover(file), pixel_ratio)
-            report((song, read_tags(file), read_seconds(file), picture))
+            report((item, read_tags(file, tuple(LABELS)), read_seconds(file), picture))
         except (OSError, TagError) as error:
-            report((song, f"This song can't be read: {error}"))
+            report((item, f"This file can't be read: {error}"))
 
 
 def look_through(
-    songs: list[Song],
-    look: Callable[[Song], object],
+    items: list[TaggedFile],
+    look: Callable[[TaggedFile], object],
     report: Callable[[object], None],
     cancelled: Event,
 ) -> None:
-    for song in songs:
+    for item in items:
         if cancelled.is_set():
             return
-        report((song, None))
+        report((item, None))
         try:
-            report((song, look(song)))
+            report((item, look(item)))
         except Failed as error:
-            report((song, error))
+            report((item, error))
 
 
-def look_for_bpm(song: Song) -> float:
-    return whole_bpm(find_tempo(song.file.path))
+def look_for_bpm(item: TaggedFile) -> float:
+    return whole_bpm(find_tempo(item.file.path))
 
 
-def look_for_lyrics(song: Song) -> str:
-    if song.file.lyrics.exists():
+def look_for_lyrics(item: TaggedFile) -> str:
+    if item.file.lyrics.exists():
         raise Failed("This song already has lyrics.")
-    return find_lyrics(*song.artist_and_title(), song.seconds)
+    return find_lyrics(*item.artist_and_title(), item.seconds)
 
 
-def save_songs(songs: list[Song], report: Callable[[object], None], cancelled: Event) -> int:
+def save_items(items: list[TaggedFile], report: Callable[[object], None], cancelled: Event) -> int:
     saved = 0
-    for song in songs:
+    for item in items:
         if cancelled.is_set():
             break
         try:
-            song.save()
+            item.save()
             saved += 1
-            report((song, ""))
-        except (OSError, TagError) as error:
-            report((song, f"Couldn't be saved: {error}"))
+            report((item, ""))
+        except (OSError, TagError, Failed) as error:
+            report((item, f"Couldn't be saved: {error}"))
     return saved

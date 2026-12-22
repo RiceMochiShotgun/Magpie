@@ -1,20 +1,27 @@
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 from helpers import wait_until
 from PIL import Image
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit
 
-from magpie import app, editor_page, pdf_page, songs_page
+from magpie import app, editor_page, information_page, pdf_page
 from magpie.cards import Action
-from magpie.cues import read_own_cues
+from magpie.cue_points import CuePoints
 from magpie.editor_page import EditorPage
 from magpie.ffmpeg import ffmpeg
 from magpie.files import SavedFile
 from magpie.marks import Mark
 from magpie.pdf import list_pages
+from magpie.serato import read_own_cues
 from magpie.tags import read_cover, read_tags
+from magpie.trim_bar import TrimBar
+from magpie.video_tags import read_video_tags
 from magpie.work import Failed
 
 
@@ -28,20 +35,20 @@ def songs(tmp_path: Path) -> list[Path]:
 
 
 @pytest.fixture
-def page(window: app.Window, songs: list[Path]) -> songs_page.SongsPage:
-    window.show_page(app.SCREEN_NAMES.index("Tools"))
-    window.tools.songs.add_files(songs)
-    wait_until(lambda: not window.tools.songs.loading.is_running)
-    return window.tools.songs
+def page(window: app.Window, songs: list[Path]) -> information_page.InformationPage:
+    window.show_page(app.SCREEN_NAMES.index("Information"))
+    window.information.add_files(songs)
+    wait_until(lambda: not window.information.loading.is_running)
+    return window.information
 
 
-def save(page: songs_page.SongsPage) -> None:
+def save(page: information_page.InformationPage) -> None:
     page.save.click()
     wait_until(lambda: not page.saving.is_running)
 
 
 def test_same_tag_and_cover_go_into_many_songs(
-    page: songs_page.SongsPage, songs: list[Path], tmp_path: Path
+    page: information_page.InformationPage, songs: list[Path], tmp_path: Path
 ) -> None:
     Image.new("RGB", (30, 20), "red").save(tmp_path / "cover.webp")
     page.edit.click()
@@ -49,7 +56,7 @@ def test_same_tag_and_cover_go_into_many_songs(
     page.panel.change("bpm", "100")
     page.panel.double.click()
     page.use_cover(tmp_path / "cover.webp")
-    assert page.save.text() == "Save 2 songs"
+    assert page.save.text() == "Save 2 files"
     assert read_tags(songs[0])["album"] == ["Old"]
 
     save(page)
@@ -61,19 +68,19 @@ def test_same_tag_and_cover_go_into_many_songs(
 
 
 def test_found_bpm_and_lyrics_wait_for_saving(
-    page: songs_page.SongsPage, songs: list[Path], monkeypatch: pytest.MonkeyPatch
+    page: information_page.InformationPage, songs: list[Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def lyrics(artist: str, title: str, _: float) -> str:
         if title == "Two":
             raise Failed("No timed lyrics found.")
         return f"[00:01.00]{artist}"
 
-    monkeypatch.setattr(songs_page, "find_lyrics", lyrics)
-    monkeypatch.setattr(songs_page, "find_tempo", lambda _: 104.5)
+    monkeypatch.setattr(information_page, "find_lyrics", lyrics)
+    monkeypatch.setattr(information_page, "find_tempo", lambda _: 104.5)
     for button in (page.find_bpm, page.find_lyrics):
         button.click()
         wait_until(lambda: not page.finding.is_running)
-    first, second = page.songs.items
+    first, second = page.files.items
     assert "BPM, Lyrics" in first.card().detail
     assert second.card().detail == "No timed lyrics found."
     assert not songs[0].with_suffix(".lrc").exists()
@@ -83,12 +90,14 @@ def test_found_bpm_and_lyrics_wait_for_saving(
     assert read_tags(songs[0])["bpm"] == ["104"]
 
 
-def test_discarding_leaves_songs_alone(page: songs_page.SongsPage, songs: list[Path]) -> None:
+def test_discarding_leaves_songs_alone(
+    page: information_page.InformationPage, songs: list[Path]
+) -> None:
     before = songs[0].read_bytes()
     page.edit.click()
     page.panel.change("artist", "Wrong")
     page.discard.click()
-    assert not page.changed_songs()
+    assert not page.changed_items()
     assert songs[0].read_bytes() == before
 
 
@@ -97,10 +106,10 @@ def test_history_opens_files_in_the_other_screens(window: app.Window, songs: lis
         window.history.add(SavedFile(song), None, "")
     window.history.view.selectAll()
     window.history.fill_open_menu()
-    assert [a.text() for a in window.history.open_in.menu().actions()] == ["Songs", "Convert"]
-    window.history.request_open("Songs")
-    assert window.tools.songs.isVisible()
-    assert len(window.tools.songs.songs.items) == 2
+    assert [a.text() for a in window.history.open_in.menu().actions()] == ["Information", "Convert"]
+    window.history.request_open("Information")
+    assert window.information.isVisible()
+    assert len(window.information.files.items) == 2
 
 
 def test_editor_saves_a_song_at_a_target_bpm(window: app.Window, songs: list[Path]) -> None:
@@ -215,26 +224,156 @@ def test_pasted_lyrics_are_timed_one_by_one(editor: EditorPage, songs: list[Path
     assert lyrics.read_text() == "[00:01.00]First line\n[00:02.50]Second line\n"
 
 
-def test_moments_join_the_lyrics_and_leave_together(
+def found_cues(*marks: Mark, clear: int = 1) -> CuePoints:
+    return CuePoints(list(marks), clear, np.arange(0, 6, 0.5))
+
+
+@pytest.fixture
+def song_with_cues(
     editor: EditorPage, songs: list[Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lyrics = songs[0].with_suffix(".lrc")
-    lyrics.write_text("[00:02.00]Words\n")
-    found = [Mark(1, "1", change=5), Mark(3, "2", change=9)]
-    monkeypatch.setattr(editor_page, "find_moments", lambda _: found)
+) -> EditorPage:
+    songs[0].with_suffix(".lrc").write_text("[00:02.00]Words\n")
+    found = found_cues(Mark(3, "", change=9), Mark(1, "", change=5), Mark(4.5, "", change=3))
+    monkeypatch.setattr(editor_page, "find_cue_points", lambda *_: found)
     open_in(editor, songs[0])
-    editor.show_mode(2)
-    editor.moments.click()
+    editor.find_cues.click()
     wait_until(lambda: not editor.listening.is_running)
-    editor.save.click()
+    return editor
+
+
+def test_cue_points_join_the_lyrics_and_leave_together(
+    song_with_cues: EditorPage, songs: list[Path]
+) -> None:
+    editor, lyrics = song_with_cues, songs[0].with_suffix(".lrc")
+    editor.cue_slider.setValue(2)
+    editor.save_cues.click()
     assert lyrics.read_text() == "[00:01.00]1\n[00:02.00]Words\n[00:03.00]2\n"
     assert read_own_cues(songs[0]) == [1, 3]
 
     open_in(editor, songs[0])
-    editor.remove_moments.click()
-    editor.save.click()
+    wait_until(lambda: not editor.listening.is_running)
+    editor.remove_cues.click()
+    editor.save_cues.click()
     assert lyrics.read_text() == "[00:02.00]Words\n"
     assert read_own_cues(songs[0]) == []
+
+
+def test_fewer_cue_points_keep_the_important_and_changed_ones(song_with_cues: EditorPage) -> None:
+    editor = song_with_cues
+    assert [cue.seconds for cue in editor.cues] == [3]
+    editor.cue_slider.setValue(3)
+    assert [cue.text for cue in editor.cues] == ["1", "2", "3"]
+    # Dropped between two beats, next to a cue point that is further on.
+    editor.move_mark(0, 3.6)
+    assert [cue.seconds for cue in editor.cues] == [3, 3.5, 4.5]
+    editor.cue_slider.setValue(1)
+    assert [cue.seconds for cue in editor.cues] == [3.5]
+    editor.cue_slider.setValue(2)
+    assert [cue.seconds for cue in editor.cues] == [3, 3.5]
+
+
+def test_cue_points_follow_into_the_edited_song(
+    song_with_cues: EditorPage, songs: list[Path]
+) -> None:
+    editor = song_with_cues
+    editor.trim_bar.move_handle("start", 1)
+    editor.edit_panel.speed_slider.setValue(200)
+    editor.save.click()
+    wait_until(lambda: not editor.saving.is_running)
+    edited = songs[0].with_name("Someone - One (edited).mp3")
+    assert read_own_cues(edited) == [1]
+    assert edited.with_suffix(".lrc").read_text() == "[00:00.50]Words\n[00:01.00]1\n"
+
+
+def drag(bar: TrimBar, start: float, end: float) -> None:
+    places = [QPoint(round(bar.x_of(seconds)), 20) for seconds in (start, end)]
+    QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=places[0])
+    QTest.mouseMove(bar, places[1])
+    QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=places[1])
+
+
+def test_handles_and_clicks_catch_cue_points(song_with_cues: EditorPage) -> None:
+    bar = song_with_cues.trim_bar
+    drag(bar, 0, 2.95)
+    assert bar.start == 3
+    # The handle itself is a little to the left of its place.
+    drag(bar, bar.seconds_at(bar.x_of(3) - 5), 2)
+    assert bar.start == pytest.approx(2, abs=0.05)
+    drag(bar, 3.05, 3.05)
+    assert bar.position == pytest.approx(3, abs=0.1)
+    drag(bar, 3, 4.1)
+    assert [cue.seconds for cue in song_with_cues.cues] == [4]
+
+
+def test_scrolling_glides_to_a_whole_bpm(editor: EditorPage, songs: list[Path]) -> None:
+    open_in(editor, songs[0])
+    panel, shown = editor.edit_panel, []
+    panel.use_bpm(100.5)
+    panel.changed.connect(lambda: shown.append(panel.speed * 100.5))
+    wheel = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPoint(),
+        QPoint(0, 240),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(panel.bpm_field, wheel)
+    wait_until(lambda: not panel.bpm_field.timer.isActive())
+    assert panel.bpm_field.text() in ("102", "103")
+    assert panel.speed * 100.5 == pytest.approx(round(panel.speed * 100.5))
+    assert any(abs(bpm - round(bpm)) > 0.1 for bpm in shown[:-1])
+
+
+def test_space_plays_but_still_types(
+    editor: EditorPage, songs: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    presses = []
+    editor.toggle.clicked.connect(lambda: presses.append(True))
+    open_in(editor, songs[0])
+    editor.edit_panel.normal_speed.setFocus()
+    QTest.keyClick(editor.window(), Qt.Key.Key_Space)
+    assert len(presses) == 1
+    editor.show_mode(2)
+    editor.add_mark.click()
+    typing = editor.words.findChild(QLineEdit)
+    QTest.keyClick(typing, Qt.Key.Key_Space)
+    assert (typing.text(), len(presses)) == (" ", 1)
+
+
+def test_videos_have_their_own_information(
+    window: app.Window, clip: Path, songs: list[Path]
+) -> None:
+    webm = clip.with_suffix(".webm")
+    subprocess.run([ffmpeg(), "-loglevel", "error", "-i", str(clip), str(webm)], check=True)
+    window.show_page(app.SCREEN_NAMES.index("Information"))
+    page = window.information
+    page.add_files([clip, webm])
+    wait_until(lambda: not page.loading.is_running)
+    page.edit.click()
+    assert page.panel.fields["description"].isVisible()
+    assert page.panel.fields["bpm"].isHidden() or not page.panel.fields["bpm"].isVisible()
+    assert not page.find_bpm.isVisible()
+    page.panel.change("artist", "Someone = me; #1")
+    page.panel.change("description", "A clip")
+    save(page)
+    assert read_tags(clip, ("artist", "description")) == {
+        "artist": ["Someone = me; #1"],
+        "description": ["A clip"],
+    }
+    assert read_video_tags(webm, ("artist", "description", "title")) == {
+        "artist": ["Someone = me; #1"],
+        "description": ["A clip"],
+        "title": [],
+    }
+    page.add_files(songs[:1])
+    wait_until(lambda: not page.loading.is_running)
+    page.view.setCurrentIndex(page.files.index(2))
+    page.edit.click()
+    assert page.panel.fields["bpm"].isVisible()
+    assert not page.panel.fields["description"].isVisible()
 
 
 def test_pdf_pages_can_be_changed_and_saved(
@@ -266,8 +405,8 @@ def test_pdf_pages_can_be_changed_and_saved(
 
 
 def test_removing_a_song_from_the_list_keeps_the_file(
-    page: songs_page.SongsPage, songs: list[Path]
+    page: information_page.InformationPage, songs: list[Path]
 ) -> None:
-    page.perform(page.songs.items[0], Action.REMOVE)
-    assert len(page.songs.items) == 1
+    page.perform(page.files.items[0], Action.REMOVE)
+    assert len(page.files.items) == 1
     assert songs[0].exists()

@@ -2,17 +2,16 @@ from PySide6.QtWidgets import QStackedWidget, QWidget
 
 from magpie.convert_page import ConvertPage
 from magpie.pdf_page import PdfPage
-from magpie.songs_page import SongsPage
 from magpie.widgets import column, row, tab_buttons
 
-TOOL_NAMES = ("Songs", "Convert", "PDF")
+TOOL_NAMES = ("Convert", "PDF")
 
 
 class ToolsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.songs, self.convert, self.pdf = SongsPage(), ConvertPage(), PdfPage()
-        self.tools = (self.songs, self.convert, self.pdf)
+        self.convert, self.pdf = ConvertPage(), PdfPage()
+        self.tools = (self.convert, self.pdf)
         self.stack = QStackedWidget()
         for tool in self.tools:
             self.stack.addWidget(tool)

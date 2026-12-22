@@ -9,6 +9,7 @@ from magpie.download_page import DownloadJob, DownloadPage
 from magpie.editor_page import EditorPage
 from magpie.files import SavedFile
 from magpie.history_page import HistoryPage
+from magpie.information_page import InformationPage
 from magpie.playlists import PlaylistMemory
 from magpie.style import px
 from magpie.tools_page import ToolsPage
@@ -16,7 +17,7 @@ from magpie.updater import download_update
 from magpie.widgets import column, push_button, run_in_background
 from magpie.work import clock
 
-SCREEN_NAMES = ("Download", "History", "Editor", "Tools")
+SCREEN_NAMES = ("Download", "History", "Editor", "Information", "Tools")
 WIDTH, HEIGHT = 880, 680
 SMALLEST_WIDTH, SMALLEST_HEIGHT = 680, 620
 WIDTH_FOR_SCREEN_NAMES = 720
@@ -33,8 +34,15 @@ class Window(QWidget):
         self.download = DownloadPage(self.settings, PlaylistMemory(data_folder / "playlists.json"))
         self.history = HistoryPage(data_folder / "history.json")
         self.editor = EditorPage()
+        self.information = InformationPage()
         self.tools = ToolsPage()
-        self.screens = (self.download, self.history, self.editor, self.tools)
+        self.screens = (
+            self.download,
+            self.history,
+            self.editor,
+            self.information,
+            self.tools,
+        )
         self.unseen_files = 0
 
         self.create_sidebar()
@@ -46,7 +54,7 @@ class Window(QWidget):
 
         self.download.saved.connect(self.remember_file)
         self.history.about_to_change.connect(self.close_files)
-        self.tools.songs.about_to_change.connect(self.close_files)
+        self.information.about_to_change.connect(self.close_files)
         self.editor.about_to_change.connect(self.close_players)
         self.history.open_requested.connect(self.open_files)
         self.update_downloaded.connect(self.remember_update)
@@ -113,16 +121,15 @@ class Window(QWidget):
         self.refresh_sidebar()
 
     def open_files(self, screen: str, files: list[SavedFile]) -> None:
-        if screen == "Editor":
-            self.editor.add_files([file.path for file in files])
-            self.show_page(SCREEN_NAMES.index("Editor"))
-            return
-        if screen == "Songs":
-            self.tools.songs.add_songs(files)
+        if screen == "Information":
+            self.information.add_items(files)
         else:
-            self.tools.convert.add_files([file.path for file in files])
-        self.tools.show_tool(screen)
-        self.show_page(SCREEN_NAMES.index("Tools"))
+            page = self.editor if screen == "Editor" else self.tools.convert
+            page.add_files([file.path for file in files])
+        if screen == "Convert":
+            self.tools.show_tool(screen)
+            screen = "Tools"
+        self.show_page(SCREEN_NAMES.index(screen))
 
     def close_files(self, files: list[Path]) -> None:
         self.close_players(files)
@@ -130,7 +137,7 @@ class Window(QWidget):
             self.editor.release()
 
     def close_players(self, files: list[Path]) -> None:
-        for player in (self.history.player, self.tools.songs.player):
+        for player in (self.history.player, self.information.player):
             if player.file in files:
                 player.release()
 

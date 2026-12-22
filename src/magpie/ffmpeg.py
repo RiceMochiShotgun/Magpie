@@ -55,11 +55,36 @@ def read_sound(file: Path, sample_rate: int, seconds: float) -> bytes:
     ).stdout
 
 
+def start_reading_sound(file: Path, sample_rate: int, channels: int) -> subprocess.Popen:
+    """The whole sound as 16-bit samples, which arrive on stdout while it is being read."""
+    command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-i", str(file), "-map", "0:a:0"]
+    command += ["-ac", str(channels), "-ar", str(sample_rate), "-f", "s16le", "-"]
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=HIDE_CONSOLE,
+    )
+
+
 def read_subtitles(file: Path) -> str:
     """The first subtitles in the file as SRT, or nothing when it has none."""
     command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-i", str(file)]
     return subprocess.run(
         [*command, "-map", "0:s:0", "-f", "srt", "-"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=HIDE_CONSOLE,
+    ).stdout
+
+
+def read_metadata(file: Path) -> str:
+    """The tags as lines of name=value, followed by those of chapters and streams."""
+    return subprocess.run(
+        [ffmpeg(), "-nostdin", "-loglevel", "error", "-i", str(file), "-f", "ffmetadata", "-"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",

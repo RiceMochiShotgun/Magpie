@@ -1,17 +1,17 @@
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
+import numpy as np
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QSlider, QWidget
 
 from magpie import style
 from magpie.converter import SOURCES, Kind, kind_of
-from magpie.cues import can_hold_cues, read_own_cues, write_cues
+from magpie.cue_points import SILENCE, CuePoints, find_beats, find_cue_points
 from magpie.edit_panel import SHAPES, EditPanel
 from magpie.editing import (
     VIDEO_TARGETS,
@@ -28,6 +28,7 @@ from magpie.editing import (
 from magpie.files import SavedFile, unused_name
 from magpie.mark_table import MarkTable
 from magpie.marks import (
+    ALWAYS_KEPT,
     Mark,
     as_lyrics,
     in_order,
@@ -37,8 +38,10 @@ from magpie.marks import (
     read_chapters,
     read_word_file,
     read_words,
+    with_numbered_cue_points,
 )
-from magpie.moments import find_moments
+from magpie.serato import can_hold_cues, read_own_cues, write_cues
+from magpie.song_player import SongPlayer
 from magpie.tags import SUFFIXES, TagError, bpm_text, read_default_bpm, whole_bpm, write_tags
 from magpie.task import Task
 from magpie.tempo import find_tempo
@@ -73,8 +76,12 @@ class EditorPage(FileDrop, QWidget):
         self.mode = EDIT
         self.loading, self.listening, self.saving = Task(), Task(), Task()
         self.sound = QAudioOutput()
-        self.media = QMediaPlayer()
-        self.media.setAudioOutput(self.sound)
+        self.video_player = QMediaPlayer()
+        self.video_player.setAudioOutput(self.sound)
+        self.song_player = SongPlayer()
+        self.hidden_cues: list[Mark] = []
+        self.beats = np.zeros(0)
+        self.has_new_cues = False
         self.create_controls()
         self.arrange_controls()
         self.connect_signals()
@@ -88,7 +95,7 @@ class EditorPage(FileDrop, QWidget):
         self.modes = tab_buttons(self, ("Edit", "Split", "Subtitles"))
         self.empty = QLabel("Drop a video or a song here", alignment=Qt.AlignmentFlag.AlignCenter)
         self.view = VideoView()
-        self.media.setVideoOutput(self.view.video)
+        self.video_player.setVideoOutput(self.view.video)
         self.trim_bar = TrimBar()
 
         self.toggle = push_button("", "quiet", "play", "Play or pause")
@@ -105,8 +112,11 @@ class EditorPage(FileDrop, QWidget):
         self.paste_parts = push_button(
             "Paste tracklist", hint="Copy lines like 3:21 Artist - Title first"
         )
-        self.moments = push_button("Find moments", hint="Mark drops and other big changes")
-        self.remove_moments = push_button("Remove moments")
+        self.find_cues = push_button("Find cue points", hint="Mark drops and other big changes")
+        self.cue_slider = QSlider(Qt.Orientation.Horizontal, toolTip="Show fewer or more")
+        self.cue_count = plain_label()
+        self.save_cues = push_button("Save cue points", "highlighted")
+        self.remove_cues = push_button("Remove cue points", "quiet")
         self.paste_words = push_button(
             "Paste text",
             hint="Copy the lines first. Lines without a time can be timed as it plays.",
@@ -132,9 +142,7 @@ class EditorPage(FileDrop, QWidget):
         self.panels = (self.edit_panel, split_panel, words_panel)
         self.filler = QWidget()
         column(self.parts, row(self.use_chapters, self.paste_parts, None), parent=split_panel)
-        word_buttons = row(
-            self.moments, self.remove_moments, self.paste_words, self.open_words, None
-        )
+        word_buttons = row(self.paste_words, self.open_words, None)
         column(self.words, word_buttons, parent=words_panel)
         self.controls = QWidget()
         transport = row(
@@ -146,7 +154,18 @@ class EditorPage(FileDrop, QWidget):
             self.end_here,
             self.add_mark,
         )
-        parts = (self.trim_bar, transport, *self.panels, self.filler)
+        self.cue_panel = QWidget()
+        cues = row(
+            self.find_cues,
+            self.cue_slider,
+            self.cue_count,
+            None,
+            self.save_cues,
+            self.remove_cues,
+            gap=12,
+        )
+        self.cue_panel.setLayout(cues)
+        parts = (self.trim_bar, transport, self.cue_panel, *self.panels, self.filler)
         controls = column(*parts, parent=self.controls)
         for part in (split_panel, words_panel, self.filler):
             controls.setStretchFactor(part, 1)
@@ -161,7 +180,8 @@ class EditorPage(FileDrop, QWidget):
         self.toggle.clicked.connect(self.play_or_pause)
         self.trim_bar.sought.connect(self.seek)
         self.trim_bar.trimmed.connect(self.follow_handle)
-        self.trim_bar.mark_moved.connect(self.move_part)
+        self.trim_bar.mark_moved.connect(self.move_mark)
+        self.trim_bar.mark_clicked.connect(self.play_mark)
         self.start_here.clicked.connect(lambda: self.trim_to_position("start"))
         self.end_here.clicked.connect(lambda: self.trim_to_position("end"))
         self.add_mark.clicked.connect(self.mark_position)
@@ -174,22 +194,29 @@ class EditorPage(FileDrop, QWidget):
         self.edit_panel.find_bpm.clicked.connect(self.look_for_bpm)
         for table in (self.parts, self.words):
             table.edited.connect(self.show_marks)
-            table.chosen.connect(self.seek)
+            table.chosen.connect(self.play_line)
             table.itemSelectionChanged.connect(self.refresh_controls)
         self.use_chapters.clicked.connect(lambda: self.parts.replace_marks(self.chapters))
         self.paste_parts.clicked.connect(self.paste_tracklist)
-        self.moments.clicked.connect(self.look_for_moments)
-        self.remove_moments.clicked.connect(self.drop_moments)
+        self.find_cues.clicked.connect(self.look_for_cues)
+        self.cue_slider.valueChanged.connect(self.show_cues)
+        self.save_cues.clicked.connect(self.write_lyrics)
+        self.remove_cues.clicked.connect(self.drop_cues)
         self.paste_words.clicked.connect(self.paste_lines)
         self.open_words.clicked.connect(self.choose_words)
         self.save_words_as_lyrics.clicked.connect(self.write_lyrics)
         self.reset.clicked.connect(self.undo_all)
-        QShortcut(QKeySequence("T"), self, self.add_mark.click)
+        QShortcut(QKeySequence("T"), self, lambda: self.mode != EDIT and self.add_mark.click())
+        QShortcut(QKeySequence("Space"), self, self.toggle.click)
         self.save.clicked.connect(self.save_or_cancel)
-        self.media.positionChanged.connect(self.show_position)
-        self.media.playbackStateChanged.connect(self.show_state)
-        self.media.errorOccurred.connect(
+        for player in (self.video_player, self.song_player):
+            player.positionChanged.connect(self.show_position)
+            player.playbackStateChanged.connect(self.show_state)
+        self.video_player.errorOccurred.connect(
             lambda *_: self.notice.say("This file can't be played here, but it can still be saved")
+        )
+        self.song_player.errorOccurred.connect(
+            lambda: self.notice.say("Nothing to play the sound on was found")
         )
         self.loading.reported.connect(self.use_contents)
         self.loading.finished.connect(self.trim_bar.show_wave)
@@ -227,11 +254,15 @@ class EditorPage(FileDrop, QWidget):
         self.chapters: list[Mark] = []
         self.parts.fill([])
         self.words.fill([])
+        self.hidden_cues, self.beats, self.has_new_cues = [], np.zeros(0), False
         self.view.turn(0)
         self.edit_panel.open_for(self.is_video, read_saved_bpm(file))
-        self.media.setSource(QUrl.fromLocalFile(str(file)))
-        # Pausing shows the first picture without playing.
-        self.media.pause()
+        if self.is_video:
+            self.video_player.setSource(QUrl.fromLocalFile(str(file)))
+            # Pausing shows the first picture without playing.
+            self.video_player.pause()
+        else:
+            self.song_player.open(file)
         self.loading.start(load, file)
         self.rescale()
         self.refresh_controls()
@@ -241,6 +272,8 @@ class EditorPage(FileDrop, QWidget):
         self.trim_bar.reset(seconds)
         self.parts.fill(self.chapters)
         self.words.fill(words)
+        if any(word.is_found for word in words):
+            self.listening.start(lambda *known: find_beats(*known[:2]), self.file, self.known_bpm)
         self.show_position(0)
         self.show_marks()
 
@@ -252,14 +285,33 @@ class EditorPage(FileDrop, QWidget):
         """Closes the file, because Windows can't rename one that is open."""
         for task in (self.loading, self.listening, self.saving):
             task.cancel()
-        self.media.stop()
-        self.media.setSource(QUrl())
+        self.video_player.stop()
+        self.video_player.setSource(QUrl())
+        self.song_player.close()
         self.file = None
         self.refresh_controls()
 
     # Playing
 
+    @property
+    def media(self) -> QMediaPlayer | SongPlayer:
+        return self.video_player if self.is_video else self.song_player
+
+    def play_mark(self, place: int) -> None:
+        """Plays from a mark that was clicked above. The Edit screen only shows cue points."""
+        if self.mode == EDIT:
+            place = self.words.marks.index(self.cues[place])
+        self.play_line(place)
+
+    def play_line(self, place: int) -> None:
+        mark = self.table.marks[place] if self.mode == SPLIT else self.words.marks[place]
+        self.seek(mark.seconds)
+        if mark.is_found and not self.media.isPlaying():
+            self.media.play()
+
     def play_or_pause(self) -> None:
+        if not self.file:
+            return
         if self.media.isPlaying():
             self.media.pause()
             return
@@ -297,7 +349,8 @@ class EditorPage(FileDrop, QWidget):
 
     def follow_edit(self) -> None:
         self.media.setPlaybackRate(self.edit_panel.speed)
-        self.sound.setVolume(PREVIEW_VOLUME * self.edit_panel.volume)
+        for sound in (self.sound, self.song_player):
+            sound.setVolume(PREVIEW_VOLUME * self.edit_panel.volume)
         self.show_changes()
 
     def show_shape(self, shape: str) -> None:
@@ -347,11 +400,23 @@ class EditorPage(FileDrop, QWidget):
     def show_marks(self) -> None:
         if any(mark.text.isdigit() or not mark.text for mark in self.parts.marks):
             self.parts.fill(numbered(self.parts.marks))
-        marks = [] if self.mode == EDIT else self.table.marks
-        times = [mark.seconds for mark in marks if mark.seconds is not None]
-        self.trim_bar.show_marks(times, can_move=self.mode == SPLIT)
+        words = with_numbered_cue_points(self.words.marks)
+        if words != self.words.marks:
+            self.words.fill(words)
+        marks = [mark for mark in self.shown_marks() if mark.seconds is not None]
+        movable = [place for place, mark in enumerate(marks) if self.mode == SPLIT or mark.is_found]
+        self.trim_bar.show_marks(
+            [mark.seconds for mark in marks], movable, [cue.seconds for cue in self.cues]
+        )
         self.words.show_position(self.trim_bar.position)
         self.refresh_controls()
+
+    @property
+    def cues(self) -> list[Mark]:
+        return [mark for mark in self.words.marks if mark.is_found]
+
+    def shown_marks(self) -> list[Mark]:
+        return self.cues if self.mode == EDIT else self.table.marks
 
     def mark_position(self) -> None:
         now = Mark(round(self.trim_bar.position, 2), "")
@@ -370,6 +435,25 @@ class EditorPage(FileDrop, QWidget):
         else:
             marks[waiting] = replace(marks[waiting], seconds=now.seconds)
             self.words.replace_marks(marks)
+
+    def move_mark(self, place: int, seconds: float) -> None:
+        if self.mode == SPLIT:
+            self.move_part(place, self.trim_bar.snapped(seconds))
+        else:
+            self.move_cue(self.shown_marks()[place], seconds)
+
+    def move_cue(self, cue: Mark, seconds: float) -> None:
+        if len(self.beats):
+            seconds = float(self.beats[np.abs(self.beats - seconds).argmin()])
+        moved = replace(cue, seconds=round(seconds, 2)).kept()
+        if moved.seconds in [other.seconds for other in self.cues]:
+            return
+        self.has_new_cues = True
+        others = [mark for mark in self.words.marks if mark is not cue]
+        self.words.replace_marks([*others, moved])
+        # The cue point may have passed another one, which changes its place.
+        times = [mark.seconds for mark in self.shown_marks()]
+        self.trim_bar.held = times.index(moved.seconds)
 
     def move_part(self, place: int, seconds: float) -> None:
         marks = list(self.parts.marks)
@@ -406,24 +490,45 @@ class EditorPage(FileDrop, QWidget):
         else:
             self.notice.say(f"{file.name} has no lines")
 
-    def look_for_moments(self) -> None:
+    @property
+    def known_bpm(self) -> float | None:
+        return self.edit_panel.bpm
+
+    def look_for_cues(self) -> None:
         self.notice.say("Listening for drops and other changes")
-        self.listening.start(lambda file, *_: find_moments(file), self.file)
+        self.listening.start(lambda *known: find_cue_points(*known[:2]), self.file, self.known_bpm)
         self.refresh_controls()
 
-    def use_heard(self, heard: float | list[Mark]) -> None:
+    def use_heard(self, heard: float | np.ndarray | CuePoints) -> None:
         if isinstance(heard, float):
             self.edit_panel.use_bpm(whole_bpm(heard))
+        elif isinstance(heard, CuePoints):
+            self.beats, self.has_new_cues = heard.beats, True
+            named = [cue for cue in self.cues if not cue.text.isdigit() and cue.text != SILENCE]
+            taken = {cue.seconds for cue in named}
+            self.hidden_cues = [cue for cue in heard.marks if cue.seconds not in taken]
+            self.words.fill([*self.without_cues(), *named])
+            self.show_cues(len(named) + heard.clear)
+            self.notice.say("")
         else:
-            self.notice.say(f"Found {len(heard)} moments")
-            self.words.replace_marks([*self.without_moments(), *heard])
+            self.beats = heard
+        self.refresh_controls()
 
-    def without_moments(self) -> list[Mark]:
+    def show_cues(self, count: int) -> None:
+        """Shows the most important cue points and hides the rest."""
+        cues = sorted([*self.cues, *self.hidden_cues], key=lambda cue: -cue.change)
+        self.hidden_cues = cues[count:]
+        self.has_new_cues = True
+        self.words.replace_marks([*self.without_cues(), *cues[:count]])
+
+    def without_cues(self) -> list[Mark]:
         return [mark for mark in self.words.marks if not mark.is_found]
 
-    def drop_moments(self) -> None:
+    def drop_cues(self) -> None:
         self.notice.say("")
-        self.words.replace_marks(self.without_moments())
+        self.hidden_cues = []
+        self.has_new_cues = bool(read_own_cues(self.file))
+        self.words.replace_marks(self.without_cues())
 
     # Saving
 
@@ -448,7 +553,7 @@ class EditorPage(FileDrop, QWidget):
             self.notice.say("")
             self.refresh_controls()
         elif self.mode == EDIT:
-            self.start_saving(save_edit, self.edit(), self.chosen_target)
+            self.start_saving(save_edit, self.edit(), self.chosen_target, self.words.marks)
         elif self.mode == SPLIT:
             self.start_saving(save_parts, self.edit(), self.parts_to_save(), self.chosen_target)
         elif self.has_untimed_lines():
@@ -484,6 +589,7 @@ class EditorPage(FileDrop, QWidget):
             lyrics = lyrics.with_name(f"{name}{lyrics.suffix}")
         try:
             lyrics.write_text(as_lyrics(self.words.marks), encoding="utf-8")
+            self.has_new_cues = False
             self.report_saved(lyrics)
             if can_hold_cues(self.file):
                 self.write_cues(lyrics)
@@ -494,31 +600,22 @@ class EditorPage(FileDrop, QWidget):
         if self.file.suffix.lower() not in SUFFIXES:
             return
         try:
-            with self.closed_file():
-                write_tags(self.file, {"bpm": [bpm_text(bpm)]})
+            self.let_go()
+            write_tags(self.file, {"bpm": [bpm_text(bpm)]})
             self.notice.say(f"{bpm_text(bpm)} BPM is now saved in the song")
         except (OSError, TagError) as error:
             self.report_problem(f"The BPM couldn't be saved: {error}")
 
-    @contextmanager
-    def closed_file(self) -> Iterator[None]:
-        """Closes the file for a moment, because Windows can't change one that is open."""
+    def let_go(self) -> None:
+        """Lets go of the song, because Windows can't change a file that is open."""
         self.about_to_change.emit([self.file])
-        position = self.media.position()
-        self.media.setSource(QUrl())
-        try:
-            yield
-        finally:
-            self.media.setSource(QUrl.fromLocalFile(str(self.file)))
-            self.media.pause()
-            self.media.setPosition(position)
+        self.song_player.wait_until_read()
 
     def write_cues(self, lyrics: Path) -> None:
-        moments = [mark for mark in self.words.marks if mark.is_found]
-        if not moments and not read_own_cues(self.file):
+        if not self.cues and not read_own_cues(self.file):
             return
-        with self.closed_file():
-            count = write_cues(self.file, moments)
+        self.let_go()
+        count = write_cues(self.file, self.cues)
         if count:
             self.notice.say(f"Saved {lyrics.name} and {count} cue points", lyrics.parent)
 
@@ -556,7 +653,8 @@ class EditorPage(FileDrop, QWidget):
         self.title.setVisible(is_open)
         self.refresh_marking()
         self.edit_panel.find_bpm.setEnabled(not is_listening)
-        self.moments.setEnabled(not is_listening)
+        self.find_cues.setEnabled(not is_listening)
+        self.refresh_cues()
 
         is_loaded = is_open and self.trim_bar.length > 0
         is_changed = is_loaded and self.edit() != Edit(
@@ -587,10 +685,24 @@ class EditorPage(FileDrop, QWidget):
         self.use_chapters.setVisible(
             self.file is not None and bool(self.chapters) and self.parts.marks != self.chapters
         )
-        self.moments.setVisible(not self.is_video)
-        self.remove_moments.setVisible(any(mark.is_found for mark in self.words.marks))
+
+    def refresh_cues(self) -> None:
+        cues = self.cues
+        kept = sum(cue.change == ALWAYS_KEPT for cue in cues)
+        most = len(cues) + len(self.hidden_cues)
+        self.cue_panel.setVisible(not self.is_video and self.mode != SPLIT)
+        self.cue_slider.blockSignals(True)
+        self.cue_slider.setRange(max(kept, 1), max(most, 1))
+        self.cue_slider.setValue(len(cues))
+        self.cue_slider.blockSignals(False)
+        self.cue_count.setText(f"{len(cues)} of {most}")
+        for widget in (self.cue_slider, self.cue_count):
+            widget.setVisible(bool(cues) and most > max(kept, 1))
+        self.save_cues.setVisible(self.has_new_cues and self.mode == EDIT)
+        self.remove_cues.setVisible(bool(cues))
 
     def rescale(self) -> None:
+        self.cue_slider.setFixedWidth(style.px(150))
         self.trim_bar.rescale(is_tall=not self.is_video)
         self.edit_panel.rescale()
         self.parts.rescale()
@@ -610,20 +722,21 @@ def read_saved_bpm(file: Path) -> float | None:
         return None
 
 
-def with_moments(file: Path, words: list[Mark]) -> list[Mark]:
-    """Recognises the lines that were saved as moments before."""
+def with_cue_points(file: Path, words: list[Mark]) -> list[Mark]:
+    """Recognises the lines that were saved as cue points before."""
     try:
         cues = read_own_cues(file)
     except (Failed, TagError):
         return words
-    return [
-        replace(word, change=1) if any(abs(cue - word.seconds) < 0.02 for cue in cues) else word
-        for word in words
-        if word.seconds is not None
-    ]
+
+    def is_cue(word: Mark) -> bool:
+        return any(abs(cue - word.seconds) < 0.02 for cue in cues)
+
+    timed = [word for word in words if word.seconds is not None]
+    return [replace(word, change=ALWAYS_KEPT) if is_cue(word) else word for word in timed]
 
 
 def load(file: Path, report: Callable[[object], None], _: Event) -> object:
     seconds = read_length(file)
-    report((seconds, read_chapters(file), with_moments(file, read_words(file))))
+    report((seconds, read_chapters(file), with_cue_points(file, read_words(file))))
     return read_wave(file, seconds, WAVE_COLUMNS)

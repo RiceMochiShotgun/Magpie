@@ -5,11 +5,13 @@ import numpy as np
 import pytest
 from test_songs import RATE, write_sound
 
+from magpie.cue_points import SILENCE, find_beats, find_cue_points
 from magpie.ffmpeg import ffmpeg
 from magpie.marks import (
     Mark,
     as_lyrics,
     as_srt,
+    in_order,
     numbered,
     parse_clock,
     parse_lines,
@@ -17,7 +19,6 @@ from magpie.marks import (
     read_chapters,
     read_words,
 )
-from magpie.moments import find_moments
 from magpie.work import Failed
 
 
@@ -81,20 +82,23 @@ def test_chapters_are_read_from_a_file(tmp_path: Path) -> None:
     assert read_words(video) == []
 
 
-def test_moments_are_found_on_the_beat(tmp_path: Path) -> None:
+def test_cue_points_are_found_on_the_beat(tmp_path: Path) -> None:
     beat = 0.5
     time = np.arange(int(RATE * beat)) / RATE
     kick = np.sin(2 * np.pi * 60 * time) * np.exp(-time * 25)
     bass = 0.5 * np.sign(np.sin(2 * np.pi * 110 * time))
     quiet = np.concatenate([np.zeros(RATE // 5), np.tile(kick, 32)])
-    song = np.concatenate([quiet, np.tile(kick + bass, 32), np.tile(kick, 32)])
+    song = np.concatenate([quiet, np.tile(kick + bass, 32), np.tile(kick, 32), np.zeros(RATE)])
     file = write_sound(tmp_path / "song.wav", song / np.abs(song).max())
-    moments = find_moments(file)
-    assert [mark.seconds for mark in moments] == pytest.approx([16.2, 32.2], abs=0.06)
-    assert [mark.text for mark in moments] == ["1", "2"]
+    marks = in_order(find_cue_points(file).marks)
+    assert [mark.seconds for mark in marks] == pytest.approx([16.2, 32.2, 47.95], abs=0.06)
+    # The last drum fades out just before its beat is over.
+    assert [mark.text for mark in marks] == ["", "", SILENCE]
+    # A slower default BPM means fewer beats, still on the drums.
+    assert np.diff(find_beats(file, 60)) == pytest.approx(1, abs=0.06)
 
 
-def test_song_without_changes_has_no_moments(tmp_path: Path) -> None:
+def test_song_without_changes_has_no_cue_points(tmp_path: Path) -> None:
     noise = np.random.default_rng(1).normal(size=RATE * 40) / 8
     with pytest.raises(Failed, match="No clear changes"):
-        find_moments(write_sound(tmp_path / "noise.wav", noise))
+        find_cue_points(write_sound(tmp_path / "noise.wav", noise))
