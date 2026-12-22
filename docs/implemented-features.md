@@ -7,35 +7,40 @@ How Magpie works today. Ideas live in [future-features.md](future-features.md). 
 | Where | Status |
 |---|---|
 | Linux, native Wayland, local test files | works |
-| Real sites such as YouTube, including playlists | **not tested yet** |
+| Real sites such as YouTube, including following playlists | **not tested yet** |
 | Windows | automatic tests pass; **not used by hand yet** |
-| Tags, covers and lyrics in Virtual DJ | **not tested yet** |
+| Tags, covers, lyrics and cue points in Virtual DJ | **not tested yet** |
 | Hearing sound from the player | **not tested yet** |
 | Finding lyrics on LRCLIB | works |
-| BPM on real songs, HEIC photos from a real phone | **not tested yet** |
+| BPM and moments on real songs, HEIC photos from a real phone | **not tested yet** |
 
 ## Overview
 
-One window with a sidebar (27) that switches between Download, History, Songs, Editor, Convert and PDF, also with Ctrl+1 to 6. In a narrow window the sidebar shrinks to icons.
+One window with a sidebar (27) that switches between Download, History, Editor and Tools (70). Tools holds Songs, Convert and PDF. In a narrow window the sidebar shrinks to icons.
 
-The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. It runs from a clone of the [repository](https://github.com/RiceMochiShotgun/Magpie): `start.sh` on Linux, `start.bat` on Windows. Code paths below are inside `src/magpie/`.
+The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. It can be installed (see Tools and updates) or run from a clone of the [repository](https://github.com/RiceMochiShotgun/Magpie): `start.sh` on Linux, `start.bat` on Windows. Code paths below are inside `src/magpie/`.
 
 | Files | Role |
 |---|---|
 | `main.py`, `app.py`, `updater.py` | start, window with sidebar and zoom, yt-dlp updates |
-| `download_page.py`, `history_page.py`, `songs_page.py`, `editor_page.py`, `convert_page.py`, `pdf_page.py` | the screens |
-| `player.py`, `trim_bar.py`, `video_view.py` | playing, trimming and cropping controls |
+| `download_page.py`, `history_page.py`, `editor_page.py`, `tools_page.py`, `songs_page.py`, `convert_page.py`, `pdf_page.py` | the screens |
+| `player.py`, `trim_bar.py`, `video_view.py`, `edit_panel.py`, `mark_table.py` | playing, trimming, cropping, speed and list controls |
 | `downloader.py`, `converter.py`, `editing.py`, `pdf.py`, `pictures.py` | the work behind Download, Convert, Editor, PDF and pictures |
 | `tags.py`, `lyrics.py`, `tempo.py` | tags and covers, lyrics, BPM |
+| `marks.py`, `moments.py`, `cues.py` | timed lines and parts, finding moments, Serato cue points |
+| `playlists.py`, `history_file.py` | remembered playlists, saved histories |
 | `files.py`, `ffmpeg.py` | safe names and renaming, running ffmpeg |
 | `jobs.py`, `task.py`, `work.py` | the queue shared by Download and Convert, other background work |
 | `cards.py`, `widgets.py`, `style.py` | rows, small building blocks, colours and scaling |
+| `packaging/` (outside `src`) | builds the installers |
 
 ## Download
 
 **1. Paste a link.** Pasting on this screen adds the link at once. Typed links are added with Enter or the Add button. Several links can be pasted together.
 
 **12. Whole playlist.** A playlist link adds every item in the chosen format. A YouTube video link that belongs to a playlist adds just the video and offers "Add whole playlist".
+
+**48. Follow a playlist.** After a whole playlist is added, Magpie offers to follow it. Followed playlists are checked each time Magpie starts and from the Playlists menu, and only items that weren't downloaded before join the queue, in the format chosen when following. Magpie remembers the site and video ID of each finished download. That memory can be cleared from the same menu, after which the next check adds every item again. Files are never deleted.
 
 **3. Preview.** Each row shows thumbnail, title, length and format.
 
@@ -47,6 +52,8 @@ The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a lib
 
 **5. Progress and cancel.** The active row shows a bar, percent, speed and time left. Cancel stops the whole queue, returns the current item to waiting and deletes its partial files, so it starts over next time.
 
+**22. Speed limit.** None, or up to 1, 2, 5, 10 or 20 MB/s.
+
 **6. Save folder.** The button shows "Default Folder", which is the system Downloads folder, until the user picks one. The choice is remembered. If the chosen folder disappears, it returns to the default. Unfinished downloads sit in a hidden `.unfinished-` folder inside it.
 
 **8. Readable errors.** Private, removed, region-locked, offline, sign-in needed, bot check and unsupported links get plain messages. Anything else shows yt-dlp's own text. A failed item doesn't stop the rest of the queue. Only removed, offline, unsupported and invalid links have been tested.
@@ -57,13 +64,19 @@ The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a lib
 
 **13. Cover.** The thumbnail, in all four formats. A broken picture doesn't fail the download.
 
+**Chapters.** Kept when the site provides them, so the Editor can split by them. Files downloaded before this was added have none.
+
 **25. Artist and title tags.** Written in all four formats. They come from the site's music details, otherwise from a title like "Artist - Title", otherwise the uploader counts as the artist.
 
 **16. Subtitles.** Off or on with the Subtitles button. Videos keep them inside the MP4. Songs get a `.lrc` lyrics file with the same name, which Virtual DJ can show. One language is saved: the original if known, then English, then the first available. Only subtitles provided by the uploader are used, never automatic captions. If the site refuses them, the file is saved without.
 
 ## History
 
-**14. History.** Everything downloaded since the app was opened, newest first. The sidebar counts new files. Removing a row doesn't delete the file.
+**14. History.** Downloaded files, newest first. The sidebar counts new ones. Removing a row doesn't delete the file. A file that was moved or deleted stays listed and is marked as missing.
+
+**71. Saved histories.** The list saves itself after every change and comes back when Magpie opens, also after a crash. The History menu can save it to a file, load one, which adds its files to the list, or clear it. Clearing can be undone and never deletes files.
+
+**57. Pack.** Puts the selected files, or all of them, into one ZIP.
 
 **28. Player.** Plays music and video inside the app, with seek, volume and video subtitles. It doesn't show `.lrc` lyrics.
 
@@ -77,13 +90,13 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 
 **7. Show folder.** Each row can open its folder.
 
-**Open in.** Sends the selected files to Songs, Editor or Convert.
+**Open in.** Sends the selected files to the Editor, Songs or Convert.
 
-## Songs
+## Tools: Songs
 
 Add songs with the button, by dropping them, or from History. It takes MP3, M4A, Opus, OGG, FLAC and MP4. The buttons act on the selected songs, or on all of them if none is selected. Results wait as unsaved changes until Save, which changes the songs themselves; Discard drops them.
 
-**61. Find BPM.** Listens to the first two and a half minutes, without the internet, and gives a tempo between 60 and 200. It was exact on 18 of 22 computer-made loops and gave half or double on the other 4. Half, Double, tapping along and typing fix a wrong result. M4A and MP4 files can only store a whole number.
+**61. Find BPM.** Listens to the first two and a half minutes, without the internet, and gives a tempo between 60 and 200. It was exact on 18 of 22 computer-made loops and gave half or double on the other 4. The result is rounded down to a whole number, except that a measurement within 0.08 of the next one counts as that one (75). Half, Double, tapping along and typing fix a wrong result.
 
 **34. Find lyrics.** Looks up timed lyrics on [LRCLIB](https://lrclib.net) and saves a `.lrc` with the song's name. It sends only the artist and title, needs an artist, and accepts lyrics only if their length is within 3 seconds of the song's. Songs that already have lyrics are skipped.
 
@@ -91,16 +104,36 @@ Add songs with the button, by dropping them, or from History. It takes MP3, M4A,
 
 ## Editor
 
-**62. Video and song editor.** Opens one file at a time and saves the result next to it as a new file ending in "(edited)". The original never changes.
+**62. Video and song editor.** Opens one file at a time. Results are saved next to it as new files. Only two things are written to the original song: a default BPM typed by hand, and the cue points of moments. The Editor has three parts.
+
+### Edit
 
 - **Trim:** drag the two handles, or press "Start here" and "End here" while playing.
+- **Speed and tempo (64):** videos from 0.25x to 3x, songs from 50% to 200% without changing the pitch. The slider moves freely and snaps near every 0.25 step. "Back to 100%" (74) resets the tempo of a song and nothing else.
+- **BPM:** typing a BPM changes the tempo to reach it.
+- **Default BPM (76):** the song's own BPM at 100%. Magpie fills it in and rounds down. "Default" lets the user type another, decimals included. That leaves the speed alone and is saved in the song's tags right away. An extra tag, `chosenbpm`, marks typed decimals so they survive reopening, also in M4A, which can only hold whole BPMs.
+- **Volume (63):** 0% to 125%. Above 100% a limiter prevents distortion.
 - **Crop and rotate, videos only:** free, 16:9, 9:16, 4:3 or 1:1, and quarter turns.
-- **Video speed:** 0.25x to 3x in steps of 0.25.
-- **Song tempo:** 50% to 200% without changing the pitch, or type a target BPM.
+- **Save frame, videos only (45):** saves the shown picture as PNG, with the crop and rotation.
+- **Save as:** videos can be saved as MP4, GIF (73), MP3 or M4A, so a trimmed part can become a GIF.
 
-Songs keep their tags and cover, and the BPM tag and `.lrc` timing follow the edit. Edited videos are saved as MP4 and keep their subtitles only at normal speed.
+Edited songs keep their tags and cover, and the `.lrc` timing follows. The BPM tag becomes the default times the speed. Edited videos keep their subtitles only at normal speed.
 
-## Convert
+### Split
+
+**68, 18, 69. Multiple cuts.** Parts are marked while playing, or with T, and can be moved. Chapters in the file appear as ready-made parts, and a pasted tracklist with times names them. Every part is saved as its own file in a new folder. Split songs get artist, title, album and track number, and no BPM tag, because songs on an album rarely share a tempo.
+
+### Subtitles and lyrics
+
+**65. By hand.** Lines can be typed, pasted or opened from a file, and corrected. Pressing T while playing gives the next untimed line its time. Videos are saved as a copy with these subtitles, and songs get a `.lrc`.
+
+**67. Lyrics from a video.** A video's own subtitles are loaded automatically, and "Save as lyrics" turns them into a `.lrc`.
+
+**66. Find moments.** Finds drops and other big changes in a song, at least 16 beats apart and on the beat, and adds a line at each, named 1, 2, 3. The names can be changed. Existing lyrics stay, and "Remove moments" takes out only the moments.
+
+**72. Cue points.** In MP3 files, up to 8 moments are also saved as Serato cue points, the biggest changes first. Cues that were already there are kept. Virtual DJ needs its option `getCuesFromTags` set to "Always" to import them.
+
+## Tools: Convert
 
 **31. File converter.** Add files with the button or by dropping them on the screen, then pick a format. Results are saved next to the originals, which are never changed.
 
@@ -113,9 +146,11 @@ Songs keep their tags and cover, and the BPM tag and `.lrc` timing follow the ed
 
 **49. Photos.** Phone photos come out upright and keep their details, such as the date, except as BMP.
 
+**46. Shrink and resize.** Photos can be limited to 3840, 1920, 1280 or 800 pixels on the longest side, and saved at high quality, as a smaller file or as the smallest file. It works on many photos at once.
+
 Documents such as Word aren't supported; PDFs have their own screen. When a video's streams already fit the new format, they are copied without losing quality.
 
-## PDF
+## Tools: PDF
 
 **47. PDF editor.** Add PDFs and pictures, and their pages appear together. Drag pages to reorder them, rotate them or delete them. Save all or only the selected pages as one PDF, one PDF per page, or PNG pictures. Pictures become A4 pages. Password-protected files are refused with a message.
 
@@ -128,13 +163,16 @@ Dark with pastel red highlights; the rules are in [DEVELOPMENT_RULES.md](DEVELOP
 ## What goes online
 
 - Links added on Download: their site is contacted for the preview, then for the download.
+- Followed playlists: their site is contacted at each launch.
 - Find lyrics: artist and title go to LRCLIB.
 - Each launch: PyPI is checked for a newer yt-dlp.
-- The start script downloads the parts Magpie needs when they are missing or changed.
+- Running from a clone, the start script downloads the parts Magpie needs when they are missing or changed. The installers contain them.
 
 Everything else works offline.
 
 ## Tools and updates
+
+**23. Installers.** A Windows `.exe`, which needs no administrator, and a Debian `.deb`, both published on the repository's releases page. Python, ffmpeg and Deno are inside. The Windows one isn't signed, so Windows warns about an unknown publisher.
 
 **9. Tools set up automatically.** ffmpeg and Deno, the JavaScript runtime, install with the app. ffprobe is not included; the tests so far didn't need it.
 

@@ -72,7 +72,8 @@ def install_app() -> None:
     """Puts a whole Python with Magpie in it in one folder, so nothing else is needed."""
     downloads = DIST / "python"
     run("uv", "python", "install", PYTHON, "--install-dir", downloads, "--no-bin", "--no-registry")
-    [folder] = [path for path in downloads.glob("cpython-3*") if not path.is_symlink()]
+    # Next to the folder with the full version, uv makes a link without it.
+    [folder] = downloads.glob("cpython-3.*.*")
     folder.rename(APP)
     shutil.rmtree(downloads)
     requirements = DIST / "requirements.txt"
