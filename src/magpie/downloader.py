@@ -19,6 +19,7 @@ from yt_dlp.postprocessor import (
     FFmpegEmbedSubtitlePP,
     FFmpegExtractAudioPP,
     FFmpegMetadataPP,
+    FFmpegPostProcessor,
     FFmpegSubtitlesConvertorPP,
     FFmpegVideoRemuxerPP,
     PostProcessor,
@@ -449,6 +450,8 @@ def open_downloader(url: str, options: dict[str, Any] | None = None) -> Iterator
         "logger": SilentLogger(),
         "color": "never",
     }
+    # yt-dlp looks here when it checks whether only a part can be downloaded.
+    FFmpegPostProcessor._ffmpeg_location.set(shared_options["ffmpeg_location"])
     try:
         with YoutubeDL({**shared_options, **(options or {})}) as ydl:
             yield ydl

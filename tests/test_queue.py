@@ -1,4 +1,5 @@
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 from threading import Event
 
@@ -116,10 +117,18 @@ def test_finished_downloads_offer_the_next_steps(
     page.open_requested.emit("Editor", [done.file])
     assert window.editor.file == done.file.path
 
-    done.file.path.unlink()
+    window.editor.release()
+    # Windows keeps a video in use for a moment after it was closed.
+    wait_until(lambda: deleted(done.file.path))
     assert "Missing" in done.card().detail
     page.clear.click()
     assert len(page.jobs.items) == 2
+
+
+def deleted(file: Path) -> bool:
+    with suppress(PermissionError):
+        file.unlink()
+    return not file.exists()
 
 
 def test_only_chosen_playlist_items_stay(page: DownloadPage, site: str) -> None:
