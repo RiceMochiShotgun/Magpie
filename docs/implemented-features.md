@@ -11,35 +11,47 @@ How Magpie works today. Ideas live in [future-features.md](future-features.md). 
 | Windows | automatic tests pass; **not used by hand yet** |
 | Tags, covers, lyrics and cue points in Virtual DJ | **not tested yet** |
 | Hearing sound from the player and the Editor | **not tested yet** |
+| Dropping files and links from other programs, notifications on GNOME and Windows | **not tested yet** |
+| Continuing downloads and downloading only a part on real sites | **not tested yet** |
 | Finding lyrics on LRCLIB | works |
 | BPM and cue points compared with real drops, HEIC photos from a real phone | **not tested yet** |
 
 ## Overview
 
-One window with a sidebar (27) that switches between Download, History, Editor, Information and Tools (70). Tools holds Convert and PDF. In a narrow window the sidebar shrinks to icons.
+One window with a sidebar (27) that switches between Download, History, Editor, Information and Tools (70). Tools holds Convert, Join and PDF. In a narrow window the sidebar shrinks to icons.
 
 The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a library and ffmpeg for conversions. It can be installed (see Tools and updates) or run from a clone of the [repository](https://github.com/RiceMochiShotgun/Magpie): `start.sh` on Linux, `start.bat` on Windows. Code paths below are inside `src/magpie/`.
 
 | Files | Role |
 |---|---|
 | `main.py`, `app.py`, `updater.py` | start, window with sidebar and zoom, yt-dlp updates |
-| `download_page.py`, `history_page.py`, `editor_page.py`, `information_page.py`, `tools_page.py`, `convert_page.py`, `pdf_page.py` | the screens |
+| `download_page.py`, `history_page.py`, `editor_page.py`, `information_page.py`, `tools_page.py`, `convert_page.py`, `join_page.py`, `pdf_page.py` | the screens |
+| `download_panels.py`, `destinations.py`, `notifications.py`, `undo.py` | choosing a part or playlist items, where a file can go next, system messages, steps to undo |
 | `player.py`, `trim_bar.py`, `video_view.py`, `edit_panel.py`, `mark_table.py` | playing, trimming, cropping, speed and list controls |
-| `downloader.py`, `converter.py`, `editing.py`, `pdf.py`, `pictures.py` | the work behind Download, Convert, Editor, PDF and pictures |
+| `downloader.py`, `converter.py`, `editing.py`, `joining.py`, `pdf.py`, `pictures.py` | the work behind Download, Convert, Editor, Join, PDF and pictures |
+| `after_download.py`, `loudness.py`, `shrinking.py` | automatic steps, same loudness, fitting a video in a size |
 | `tags.py`, `video_tags.py`, `lyrics.py`, `tempo.py` | tags and covers, video details, lyrics, BPM |
 | `song_player.py`, `stretch.py` | playing songs in the Editor at any tempo without gaps |
 | `marks.py`, `cue_points.py`, `serato.py` | timed lines and parts, finding cue points, saving them the way Serato does |
-| `playlists.py`, `history_file.py` | remembered playlists, saved histories |
+| `queue_file.py`, `playlists.py`, `history_file.py` | saved queue, remembered playlists, saved histories |
 | `files.py`, `ffmpeg.py` | safe names and renaming, running ffmpeg |
 | `jobs.py`, `task.py`, `work.py` | the queue shared by Download and Convert, other background work |
 | `cards.py`, `widgets.py`, `style.py` | rows, small building blocks, colours and scaling |
 | `packaging/` (outside `src`) | builds the installers |
+
+### Moving between screens
+
+**98. Drop anything.** A link dropped on any screen joins the queue, and Magpie shows Download. A file dropped on a screen that can use it opens there. Elsewhere the window shows large targets, only those that fit: Editor, Information, Convert, Join and PDF. "Open in" offers the same places.
+
+**100. Notification.** One system message when the downloads or conversions finish, only while Magpie isn't the active window. Clicking it opens Magpie.
 
 ## Download
 
 **1. Paste a link.** Pasting on this screen adds the link at once. Typed links are added with Enter or the Add button. Several links can be pasted together.
 
 **12. Whole playlist.** A playlist link adds every item in the chosen format. A YouTube video link that belongs to a playlist adds just the video and offers "Add whole playlist".
+
+**105. Choose items.** After a playlist is added, "Choose items" lists everything with checkmarks, so unwanted items can be left out.
 
 **48. Follow a playlist.** After a whole playlist is added, Magpie offers to follow it. Followed playlists are checked each time Magpie starts and from the Playlists menu, and only items that weren't downloaded before join the queue, in the format chosen when following. Magpie remembers the site and video ID of each finished download. That memory can be cleared from the same menu, after which the next check adds every item again. Files are never deleted.
 
@@ -49,13 +61,23 @@ The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a lib
 
 **4. Video quality.** Best, 1080p, 720p or 480p, hidden for music. If that quality doesn't exist, the closest lower one is used, or the next higher if there is none lower. At equal resolution, H.264 with AAC is preferred because it plays in the most apps.
 
-**11. Queue.** One download at a time, from the top. Drag a row to reorder it, or use Alt with the arrow keys. Rows can be removed or tried again. Finished downloads move to History. Closing the app empties the queue.
+**11. Queue.** One download at a time, from the top. Drag a row to reorder it, or use Alt with the arrow keys. Rows can be removed or tried again. Finished downloads appear in History too.
 
-**5. Progress and cancel.** The active row shows a bar, percent, speed and time left. Cancel stops the whole queue, returns the current item to waiting and deletes its partial files, so it starts over next time.
+**95. Remembered.** The queue and the choices for format, quality and subtitles come back after closing or a crash. Waiting items don't start by themselves. Finished rows don't come back, because History has them.
+
+**96. Next steps.** A finished row stays below the waiting ones, with buttons to play it and show its folder, and "Open in" on right-click. "Clear finished" removes these rows.
+
+**5, 102. Progress and pause.** The active row shows a bar, percent, speed and time left. Pause stops the queue and keeps what was downloaded, so it continues later, also after a restart. A download that breaks off keeps its part too, and "Try again" continues it. Removing the row deletes the partial files. Changing the format of a paused row starts it over.
+
+**104. Only a part.** Right-click a waiting row to download only from one time to another. The start can be slightly off, so exact cuts belong in the Editor. A paused part starts over.
 
 **22. Speed limit.** None, or up to 1, 2, 5, 10 or 20 MB/s.
 
-**6. Save folder.** The button shows "Default Folder", which is the system Downloads folder, until the user picks one. The choice is remembered. If the chosen folder disappears, it returns to the default. Unfinished downloads sit in a hidden `.unfinished-` folder inside it.
+**97. After download.** Steps that run by themselves on every new song, chosen once: "Same loudness", "Find BPM", "Find lyrics" and "Find cue points". All start off. The row says which step runs, and a step that finds nothing never fails the download. Cue points are saved right away, only the clear ones.
+
+**35. Same loudness.** One change of volume for the whole song, to -14 LUFS, which most streaming services use. Loud peaks are limited to -1 dB when needed. It happens while the song is converted, so quality is lost only once. Convert has it too.
+
+**6. Save folder.** The button shows "Default Folder", which is the system Downloads folder, until the user picks one. The choice is remembered. If the chosen folder disappears, it returns to the default. The same button sorts downloads into folders by artist or by playlist (106). Unfinished downloads sit in a hidden `.unfinished-` folder inside it.
 
 **8. Readable errors.** Private, removed, region-locked, offline, sign-in needed, bot check and unsupported links get plain messages. Anything else shows yt-dlp's own text. A failed item doesn't stop the rest of the queue. Only removed, offline, unsupported and invalid links have been tested.
 
@@ -77,7 +99,9 @@ The app is written in Python with a Qt (PySide6) window. It uses yt-dlp as a lib
 
 **71. Saved histories.** The list saves itself after every change and comes back when Magpie opens, also after a crash. The History menu can save it to a file, load one, which adds its files to the list, or clear it. Clearing can be undone and never deletes files.
 
-**57. Pack.** Puts the selected files, or all of them, into one ZIP.
+**101. Search.** Filters while typing, by file name, artist and title. A menu beside it shows everything, songs, videos or missing files. "Select all" and "Pack all" cover only what is shown. The History menu hides while files are selected.
+
+**57. Pack.** Puts the selected files, or all that are shown, into one ZIP.
 
 **28. Player.** Plays music and video inside the app, with seek, volume and video subtitles. It doesn't show `.lrc` lyrics.
 
@@ -91,7 +115,7 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 
 **7. Show folder.** Each row can open its folder.
 
-**Open in.** Sends the selected files to the Editor, Information or Convert.
+**Open in.** Sends the selected files to the Editor, Information, Convert, Join or PDF, whichever fit.
 
 ## Information
 
@@ -111,6 +135,10 @@ Renaming takes the lyrics file along, never overwrites and never changes the ext
 ## Editor
 
 **62. Video and song editor.** Opens one file at a time. Results are saved next to it as new files. Only two things are written to the original song: a default BPM typed by hand, and the cue points. The Editor has three parts: Edit, Split, and Subtitles or Lyrics. The spacebar plays and pauses (88), except while typing. Leaving the screen pauses the song or video, and it stays paused on return (93). The players in History and Information do the same.
+
+**99. Undo and redo.** Two buttons beside "Undo all", or Ctrl+Z and Ctrl+Shift+Z (also Ctrl+Y). One drag counts as one step. Saved files and the default BPM, which is saved in the song at once, aren't undone.
+
+**103. Zoom.** Ctrl with the mouse wheel zooms the waveform at the pointer, and the wheel alone moves along it. Plus and minus buttons appear when the pointer is over it.
 
 ### Edit
 
@@ -167,7 +195,15 @@ Songs only, shown both in Edit and in Lyrics.
 
 **46. Shrink and resize.** Photos can be limited to 3840, 1920, 1280 or 800 pixels on the longest side, and saved at high quality, as a smaller file or as the smallest file. It works on many photos at once.
 
+**41. Shrink a video.** MP4, MKV and MOV can be made to fit in 10, 25, 50 or 100 MB, or a typed size, where 1 MB is 1,000,000 bytes. Magpie lowers the resolution when the picture would look bad, and says so in the row. A size that can't be reached is refused with the smallest one that works. It encodes twice, so it takes about twice as long.
+
+**35. Same loudness.** A switch for music, described under Download.
+
 Documents such as Word aren't supported; PDFs have their own screen. When a video's streams already fit the new format, they are copied without losing quality.
+
+## Tools: Join
+
+**42. Join.** Add songs or videos, drag them into order and save them as one file next to the first. Songs become MP3, M4A, Opus, OGG, FLAC or WAV, and videos become MP4. Videos of other sizes get black bars, and a video without sound stays silent. Every file becomes a chapter, so the Editor can split the result again.
 
 ## Tools: PDF
 
@@ -183,7 +219,7 @@ Dark with pastel red highlights; the rules are in [DEVELOPMENT_RULES.md](DEVELOP
 
 - Links added on Download: their site is contacted for the preview, then for the download.
 - Followed playlists: their site is contacted at each launch.
-- Find lyrics: artist and title go to LRCLIB.
+- Find lyrics, by hand or after a download: artist and title go to LRCLIB.
 - Each launch: PyPI is checked for a newer yt-dlp.
 - Running from a clone, the start script downloads the parts Magpie needs when they are missing or changed. The installers contain them.
 
