@@ -11,6 +11,8 @@ def test_every_screen_opens(window: app.Window) -> None:
 
 def test_folder_reads_default_until_one_is_picked(window: app.Window, tmp_path: Path) -> None:
     assert window.download.folder_button.text() == "Default Folder"
-    window.settings.setValue("folder", str(tmp_path))
+    chosen = tmp_path / "Music & more"
+    chosen.mkdir()
+    window.settings.setValue("folder", str(chosen))
     window.download.refresh_controls()
-    assert window.download.folder_button.text() == tmp_path.name
+    assert window.download.folder_button.text() == "Music && more"

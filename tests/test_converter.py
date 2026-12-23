@@ -1,3 +1,4 @@
+import re
 import subprocess
 from pathlib import Path
 from threading import Event
@@ -8,8 +9,11 @@ from PIL import ExifTags, Image
 from PySide6.QtGui import QColor, QImage
 
 from magpie.converter import TARGETS, Kind, convert, kind_of
-from magpie.ffmpeg import read_details
+from magpie.ffmpeg import length_in_seconds, read_details, read_loudness
+from magpie.joining import join
+from magpie.marks import read_chapters
 from magpie.pictures import PictureSize, open_picture
+from magpie.shrinking import MEGABYTE
 from magpie.work import Cancelled, Failed, Progress
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -148,3 +152,60 @@ def test_video_without_subtitles_explains_itself(tmp_path: Path) -> None:
     subprocess.run([FFMPEG, "-loglevel", "error", *pattern, str(video)], check=True)
     with pytest.raises(Failed, match="no subtitles"):
         convert(video, "LRC", lambda _: None, Event())
+
+
+@pytest.fixture(scope="module")
+def noisy_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    file = tmp_path_factory.mktemp("videos") / "long.mp4"
+    make = [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "mandelbrot=size=1280x720:rate=24"]
+    make += ["-f", "lavfi", "-i", "anoisesrc=amplitude=0.1", "-t", "8", "-crf", "12"]
+    subprocess.run([*make, "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(file)], check=True)
+    return file
+
+
+@pytest.mark.parametrize(("megabytes", "height"), [(2, 720), (0.4, 360)])
+def test_video_is_shrunk_to_a_size(noisy_video: Path, megabytes: float, height: int) -> None:
+    assert noisy_video.stat().st_size > 2_000_000
+    result = convert(noisy_video, "MP4", lambda _: None, Event(), megabytes=megabytes)
+    assert megabytes * 700_000 < result.stat().st_size <= megabytes * MEGABYTE
+    assert f"x{height}" in read_details(result)
+
+
+def test_impossible_size_is_refused(noisy_video: Path) -> None:
+    with pytest.raises(Failed, match="at least 1 MB"):
+        convert(noisy_video, "MP4", lambda _: None, Event(), megabytes=0.1)
+
+
+def test_songs_reach_the_same_loudness(tmp_path: Path) -> None:
+    for name, volume in (("quiet", 0.02), ("loud", 0.9)):
+        source = tmp_path / f"{name}.wav"
+        make = [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=duration=4"]
+        subprocess.run([*make, "-af", f"volume={volume}", str(source)], check=True)
+        result = convert(source, "MP3", lambda _: None, Event(), same_loudness=True)
+        loudness = re.search(r"I:\s+(-?[\d.]+) LUFS", read_loudness(result))
+        assert float(loudness[1]) == pytest.approx(-14, abs=0.6)
+
+
+def test_songs_are_joined_with_chapters(tmp_path: Path) -> None:
+    for name, sound in (("One = 1.mp3", "sine=duration=2"), ("Two.flac", "sine=600:duration=3")):
+        make = [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", sound]
+        subprocess.run([*make, str(tmp_path / name)], check=True)
+    files = [tmp_path / "Two.flac", tmp_path / "One = 1.mp3"]
+    result = join(files, "MP3", lambda _: None, Event())
+    assert result.name == "Two (joined).mp3"
+    chapters = read_chapters(result)
+    assert [chapter.text for chapter in chapters] == ["Two", "One = 1"]
+    assert chapters[1].seconds == pytest.approx(3, abs=0.1)
+    assert length_in_seconds(read_details(result)) == pytest.approx(5, abs=0.2)
+
+
+def test_videos_of_any_shape_are_joined(tmp_path: Path) -> None:
+    make = [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i"]
+    sound = ["-f", "lavfi", "-i", "sine=duration=1", "-pix_fmt", "yuv420p"]
+    tall, wide = tmp_path / "tall.mp4", tmp_path / "wide.webm"
+    subprocess.run([*make, "testsrc=duration=1:size=90x160", *sound, str(tall)], check=True)
+    subprocess.run([*make, "testsrc=duration=1:size=320x180", str(wide)], check=True)
+    details = read_details(join([tall, wide], "MP4", lambda _: None, Event()))
+    assert "320x180" in details
+    assert "Audio: aac" in details
+    assert length_in_seconds(details) == pytest.approx(2, abs=0.2)

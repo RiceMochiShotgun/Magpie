@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt, Signal
 from PySide6.QtGui import QPixmap
@@ -8,20 +10,23 @@ from PySide6.QtWidgets import (
     QFrame,
     QLabel,
     QLineEdit,
+    QMenu,
     QStackedLayout,
     QWidget,
 )
 
 from magpie.cards import Action, Card, CardItem, CardView
+from magpie.converter import Kind, kind_of
+from magpie.destinations import fill_open_menu
 from magpie.files import SavedFile, pack_files, safe_name
 from magpie.history_file import Entry, read_history, write_history
 from magpie.player import Player
 from magpie.tags import NAME_TAGS, TagError, Tags, read_tags, tags_from_name, write_tags
 from magpie.task import Task
-from magpie.video_tags import KNOWN_SUFFIXES
 from magpie.widgets import Notice, column, menu_button, open_path, plain_label, push_button, row
 from magpie.work import Failed
 
+EVERYTHING, SONGS, VIDEOS, MISSING = "All files", "Songs", "Videos", "Missing files"
 HISTORY_FILES = "Magpie history (*.json)"
 
 
@@ -32,6 +37,18 @@ class HistoryItem(CardItem):
         self.length = length
         self.saved_thumbnail: bytes | None = None
         self.new_name: str | None = None
+        # The artist and title inside the file, once a search needed them.
+        self.tagged_name: str | None = None
+
+    def is_kind(self, kind: str) -> bool:
+        if kind == MISSING:
+            return not self.file.path.exists()
+        wanted = {SONGS: Kind.MUSIC, VIDEOS: Kind.VIDEO}
+        return kind == EVERYTHING or kind_of(self.file.path) is wanted[kind]
+
+    def matches(self, words: list[str]) -> bool:
+        text = f"{self.file.name} {self.tagged_name or ''}".lower()
+        return all(word in text for word in words)
 
     def entry(self) -> Entry:
         if self.saved_thumbnail is None:
@@ -65,6 +82,19 @@ def as_jpeg(picture: QPixmap | None) -> bytes:
     if picture:
         picture.save(buffer, "JPG", 85)
     return buffer.data().data()
+
+
+def read_names(
+    items: list[HistoryItem], report: Callable[[object], None], cancelled: Event
+) -> None:
+    for item in items:
+        if cancelled.is_set():
+            return
+        try:
+            found = read_tags(item.file.path, NAME_TAGS)
+        except (OSError, TagError):
+            found = {}
+        item.tagged_name = " ".join(value for values in found.values() for value in values)
 
 
 class RenamePanel(QFrame):
@@ -122,7 +152,7 @@ class HistoryPage(QWidget):
     def __init__(self, saved_history: Path) -> None:
         super().__init__()
         self.saved_history = saved_history
-        self.packing = Task()
+        self.packing, self.reading = Task(), Task()
         self.cleared: list[HistoryItem] = []
         self.view = CardView(multiselect=True)
         self.files = self.view.cards
@@ -131,17 +161,21 @@ class HistoryPage(QWidget):
         self.renaming: list[HistoryItem] = []
         self.before_rename: list[tuple[HistoryItem, str, Tags | None]] = []
 
-        self.hint = QLabel("Hold Ctrl or Shift to select several files.")
+        self.search = QLineEdit(placeholderText="Search", clearButtonEnabled=True)
+        self.search.setAcceptDrops(False)
+        self.kind = menu_button("", (EVERYTHING, SONGS, VIDEOS, MISSING), self.choose_kind)
+        self.kind.setProperty("look", "quiet")
+        self.kind.setText(EVERYTHING)
         self.notice = Notice()
         self.undo = push_button("", "highlighted")
         self.select_all = push_button("Select all", "quiet")
         self.rename = push_button("Rename")
         self.pack = push_button("Pack", hint="Puts the files into one ZIP")
-        self.more = menu_button("History", (), self.request_open)
+        self.more = menu_button("History")
         self.more.menu().addAction("Save a copy", self.choose_save)
         self.more.menu().addAction("Load", self.choose_load)
         self.more.menu().addAction("Clear", self.clear)
-        self.open_in = menu_button("Open in", (), self.request_open)
+        self.open_in = menu_button("Open in")
         self.open_in.menu().aboutToShow.connect(self.fill_open_menu)
         self.empty = QLabel(
             "Files you download show up here",
@@ -150,17 +184,19 @@ class HistoryPage(QWidget):
         self.list_area = QStackedLayout()
         self.list_area.addWidget(self.empty)
         self.list_area.addWidget(self.view)
+        top = row(
+            self.search,
+            self.kind,
+            self.undo,
+            self.select_all,
+            self.more,
+            self.open_in,
+            self.pack,
+            self.rename,
+        )
+        top.setStretchFactor(self.search, 1)
         layout = column(
-            row(
-                self.hint,
-                self.undo,
-                None,
-                self.select_all,
-                self.more,
-                self.open_in,
-                self.pack,
-                self.rename,
-            ),
+            top,
             self.notice,
             self.panel,
             self.list_area,
@@ -177,6 +213,9 @@ class HistoryPage(QWidget):
     def connect_signals(self) -> None:
         self.view.action_requested.connect(self.perform)
         self.view.selection_changed.connect(self.follow_selection)
+        self.view.menu_opened.connect(self.fill_row_menu)
+        self.search.textChanged.connect(self.look_for)
+        self.reading.finished.connect(lambda _: self.refresh_controls())
         self.select_all.clicked.connect(self.view.selectAll)
         self.rename.clicked.connect(self.start_rename)
         self.undo.clicked.connect(self.undo_last)
@@ -204,17 +243,26 @@ class HistoryPage(QWidget):
                 self.files.remove(item)
                 self.remember()
 
+    def look_for(self) -> None:
+        unread = [item for item in self.files.items if item.tagged_name is None]
+        if unread and not self.reading.is_running:
+            self.reading.start(read_names, unread)
+        self.refresh_controls()
+
+    def choose_kind(self, kind: str) -> None:
+        self.kind.setText(kind)
+        self.refresh_controls()
+
     def fill_open_menu(self) -> None:
         files = [file.path for file in self.selected_files()]
-        menu = self.open_in.menu()
-        menu.clear()
-        for screen, fits in (
-            ("Information", bool(files) and all(f.suffix.lower() in KNOWN_SUFFIXES for f in files)),
-            ("Editor", len(files) == 1),
-            ("Convert", bool(files)),
-        ):
-            if fits:
-                menu.addAction(screen, lambda chosen=screen: self.request_open(chosen))
+        fill_open_menu(self.open_in.menu(), files, self.request_open)
+
+    def fill_row_menu(self, _: HistoryItem, menu: QMenu) -> None:
+        open_in = QMenu("Open in", menu)
+        files = [file.path for file in self.selected_files()]
+        fill_open_menu(open_in, files, self.request_open)
+        if open_in.actions():
+            menu.addMenu(open_in)
 
     def request_open(self, screen: str) -> None:
         self.open_requested.emit(screen, self.selected_files())
@@ -288,7 +336,7 @@ class HistoryPage(QWidget):
     # Packing
 
     def choose_pack(self) -> None:
-        files = [item.file.path for item in self.view.selected_items() or self.files.items]
+        files = [item.file.path for item in self.view.selected_items() or self.view.shown_items()]
         present = [file for file in files if file.exists()]
         if not present:
             self.show_problem("These files were moved or deleted.")
@@ -361,6 +409,7 @@ class HistoryPage(QWidget):
             old_name, old_tags = item.file.name, None
             try:
                 item.file.rename(name)
+                item.tagged_name = None
                 if tags is not None:
                     old_tags = read_tags(item.file.path, NAME_TAGS)
                     write_tags(item.file.path, tags)
@@ -384,12 +433,16 @@ class HistoryPage(QWidget):
         self.refresh_controls()
 
     def refresh_controls(self) -> None:
-        count, selected = len(self.files.items), len(self.view.selected_items())
+        words, kind = self.search.text().lower().split(), self.kind.text()
+        self.view.show_only(lambda item: item.is_kind(kind) and item.matches(words))
+        has_files = bool(self.files.items)
+        count, selected = len(self.view.shown_items()), len(self.view.selected_items())
         is_renaming = self.panel.isVisible()
+        self.empty.setText("Nothing found" if has_files else "Files you download show up here")
         self.list_area.setCurrentWidget(self.view if count else self.empty)
-        self.hint.setText("Hold Ctrl or Shift to select several files.")
         can_undo = bool(self.before_rename or self.cleared)
-        self.hint.setVisible(count > 1 and not selected and not is_renaming and not can_undo)
+        for widget in (self.search, self.kind):
+            widget.setVisible(has_files and not is_renaming)
         self.select_all.setVisible(count > 1 and selected < count and not is_renaming)
         self.open_in.setVisible(selected > 0 and not is_renaming)
         self.rename.setVisible(selected > 0 and not is_renaming)
@@ -399,7 +452,7 @@ class HistoryPage(QWidget):
         self.pack.setVisible(count > 0 and not is_renaming)
         self.pack.setText(f"Pack {selected}" if selected else "Pack all")
         self.pack.setEnabled(not self.packing.is_running)
-        self.more.setVisible(not is_renaming)
+        self.more.setVisible(not selected and not is_renaming)
 
     def rescale(self) -> None:
         self.view.scheduleDelayedItemsLayout()
@@ -407,4 +460,5 @@ class HistoryPage(QWidget):
 
     def shut_down(self) -> None:
         self.player.release()
-        self.packing.shut_down()
+        for task in (self.packing, self.reading):
+            task.shut_down()

@@ -106,7 +106,11 @@ def test_history_opens_files_in_the_other_screens(window: app.Window, songs: lis
         window.history.add(SavedFile(song), None, "")
     window.history.view.selectAll()
     window.history.fill_open_menu()
-    assert [a.text() for a in window.history.open_in.menu().actions()] == ["Information", "Convert"]
+    assert [a.text() for a in window.history.open_in.menu().actions()] == [
+        "Information",
+        "Convert",
+        "Join",
+    ]
     window.history.request_open("Information")
     assert window.information.isVisible()
     assert len(window.information.files.items) == 2
@@ -471,3 +475,75 @@ def test_removing_a_song_from_the_list_keeps_the_file(
     page.perform(page.files.items[0], Action.REMOVE)
     assert len(page.files.items) == 1
     assert songs[0].exists()
+
+
+def settle(editor: EditorPage) -> None:
+    wait_until(lambda: not editor.step_timer.isActive())
+
+
+def test_changes_are_undone_step_by_step(song_with_cues: EditorPage) -> None:
+    editor, bar = song_with_cues, song_with_cues.trim_bar
+    settle(editor)
+    drag(bar, 0, 2)
+    settle(editor)
+    start = bar.start
+    editor.edit_panel.volume_slider.setValue(50)
+    editor.show_mode(1)
+    settle(editor)
+    bar.show_position(5)
+    editor.add_mark.click()
+    assert len(editor.parts.marks) == 2
+
+    editor.undo_step()
+    assert editor.parts.marks == []
+    assert editor.edit_panel.volume == 0.5
+    editor.undo_step()
+    assert (editor.edit_panel.volume, bar.start) == (1, start)
+    editor.undo_step()
+    assert bar.start == 0
+    editor.undo_step()
+    assert editor.cues == []
+    assert not editor.steps.earlier
+    for _ in range(4):
+        editor.redo_step()
+    assert len(editor.parts.marks) == 2
+    assert bar.start == start
+    assert editor.redo.isHidden()
+
+
+def test_video_changes_are_undone(editor: EditorPage, clip: Path) -> None:
+    open_in(editor, clip)
+    wait_until(lambda: not editor.view.crop_box.frame.isEmpty())
+    settle(editor)
+    editor.steps.start(editor.look())
+    editor.turn_right()
+    settle(editor)
+    editor.edit_panel.choose_shape("1:1")
+    settle(editor)
+    before = editor.edit()
+    editor.view.crop_box.box.translate(3, 0)
+    editor.view.cropped.emit()
+    editor.undo_step()
+    assert editor.edit() == before
+    editor.undo_step()
+    assert editor.edit_panel.shape == "Off"
+    assert editor.edit().quarter_turns == 1
+    editor.undo_step()
+    assert editor.edit().quarter_turns == 0
+
+
+def test_zooming_keeps_the_place_under_the_pointer(song_with_cues: EditorPage) -> None:
+    bar = song_with_cues.trim_bar
+    before = bar.x_of(3)
+    bar.zoom(2, 3)
+    wait_until(lambda: not bar.timer.isActive())
+    assert bar.x_of(3) == pytest.approx(before, abs=0.01)
+    assert bar.view[1] - bar.view[0] == pytest.approx(bar.length / 2)
+    # Playing on past the edge brings the next part into view.
+    bar.show_position(bar.view[1] - 0.1)
+    bar.show_position(bar.view[1] + 0.1)
+    wait_until(lambda: not bar.timer.isActive())
+    assert bar.view[0] < bar.position < bar.view[1]
+    bar.zoom(0.01, 3)
+    wait_until(lambda: not bar.timer.isActive())
+    assert bar.view == (0, bar.length)

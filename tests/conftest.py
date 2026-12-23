@@ -1,5 +1,7 @@
 import subprocess
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,8 +33,62 @@ class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args: object) -> None: ...
 
 
+class RangedHandler(QuietHandler):
+    """Sends the rest of a file when it is asked for, as real sites do."""
+
+    pause = 0.0
+
+    def do_GET(self) -> None:
+        file, asked = Path(self.translate_path(self.path)), self.headers.get("Range")
+        if not file.is_file() or not asked:
+            super().do_GET()
+            return
+        first, _, last = asked.removeprefix("bytes=").partition("-")
+        content = file.read_bytes()
+        part = content[int(first) : int(last) + 1 if last else None]
+        self.send_response(206)
+        self.send_header("Content-Length", str(len(part)))
+        end = int(first) + len(part) - 1
+        self.send_header("Content-Range", f"bytes {first}-{end}/{len(content)}")
+        self.end_headers()
+        with suppress(ConnectionError):
+            for start in range(0, len(part), 65536):
+                self.wfile.write(part[start : start + 65536])
+                time.sleep(self.pause)
+
+
+class SlowHandler(RangedHandler):
+    pause = 2
+
+
+@contextmanager
+def serve(root: Path, handler: type) -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(handler, directory=root))
+    Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
 @pytest.fixture(scope="session")
-def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+def ranged_site(site_folder: Path) -> Iterator[str]:
+    with serve(site_folder, RangedHandler) as address:
+        yield address
+
+
+@pytest.fixture(scope="session")
+def slow_site(site_folder: Path) -> Iterator[str]:
+    with serve(site_folder, SlowHandler) as address:
+        yield address
+
+
+@pytest.fixture(scope="session")
+def site(site_folder: Path) -> Iterator[str]:
+    with serve(site_folder, QuietHandler) as address:
+        yield address
+
+
+@pytest.fixture(scope="session")
+def site_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("site")
     make_media = [FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3"]
     make_media += ["-f", "lavfi", "-i", "sine=duration=3", "-pix_fmt", "yuv420p"]
@@ -64,8 +120,4 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
             f'<track kind="subtitles" srclang="en" src="{subtitle_file}"></video>'
         )
     (root / "plain.html").write_text("<title>Nothing here</title>")
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=root))
-    Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
+    return root

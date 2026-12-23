@@ -1,7 +1,7 @@
 import re
 import subprocess
 from pathlib import Path
-from threading import Event
+from threading import Event, Timer
 from time import monotonic
 
 import imageio_ffmpeg
@@ -13,6 +13,8 @@ from magpie.downloader import (
     Format,
     Media,
     Quality,
+    Saving,
+    Sorting,
     artist_and_title,
     download,
     fetch_thumbnail,
@@ -21,6 +23,7 @@ from magpie.downloader import (
     is_video_in_playlist,
     pick_language,
 )
+from magpie.ffmpeg import length_in_seconds, read_loudness
 from magpie.work import Cancelled, Failed, Progress
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -35,12 +38,20 @@ def streams(file: Path) -> str:
     return subprocess.run([FFMPEG, "-i", file], capture_output=True, text=True).stderr
 
 
+def loudness_of(file: Path) -> float:
+    return float(re.search(r"I:\s+(-?[\d.]+) LUFS", read_loudness(file))[1])
+
+
 def save(
     link: str, folder: Path, file_format: Format = Format.MP4, subtitles: bool = False
 ) -> Path:
     [media] = find_media(link)
     return download(
-        media, Choices(file_format, subtitles=subtitles), folder, lambda _: None, Event()
+        media,
+        Choices(file_format, subtitles=subtitles),
+        Saving(folder, folder / ".unfinished"),
+        lambda _: None,
+        Event(),
     ).path
 
 
@@ -48,7 +59,9 @@ def save(
 def test_video_is_saved_as_mp4(site: str, folder: Path, page: str) -> None:
     updates: list[Progress] = []
     link = Media(f"{site}/{page}")
-    saved = download(link, Choices(Format.MP4), folder, updates.append, Event()).path
+    saved = download(
+        link, Choices(Format.MP4), Saving(folder, folder / ".unfinished"), updates.append, Event()
+    ).path
 
     assert list(folder.iterdir()) == [saved]
     assert saved.suffix == ".mp4"
@@ -89,22 +102,98 @@ def test_files_are_named_after_the_title_and_never_overwritten(site: str, folder
 def test_every_item_on_a_page_can_be_downloaded(site: str, folder: Path) -> None:
     found = find_media(f"{site}/two.html")
     for media in found:
-        download(media, Choices(Format.MP4), folder, lambda _: None, Event())
+        download(
+            media,
+            Choices(Format.MP4),
+            Saving(folder, folder / ".unfinished"),
+            lambda _: None,
+            Event(),
+        )
     assert len(found) == len(list(folder.iterdir())) == 2
 
 
 @pytest.mark.parametrize("stage", ["Downloading", "Finishing"])
-def test_cancel_leaves_nothing_behind(site: str, folder: Path, stage: str) -> None:
+def test_paused_download_can_be_finished_later(site: str, folder: Path, stage: str) -> None:
     cancelled = Event()
 
-    def cancel_at_stage(progress: Progress) -> None:
+    def pause_at_stage(progress: Progress) -> None:
         if progress.stage == stage:
             cancelled.set()
 
-    link = Media(f"{site}/clip.mp4")
+    link, saving = Media(f"{site}/clip.mp4"), Saving(folder, folder / ".unfinished")
     with pytest.raises(Cancelled):
-        download(link, Choices(Format.MP3), folder, cancel_at_stage, cancelled)
-    assert not list(folder.iterdir())
+        download(link, Choices(Format.MP3), saving, pause_at_stage, cancelled)
+    assert list(folder.iterdir()) == [saving.unfinished]
+    saved = download(link, Choices(Format.MP3), saving, lambda _: None, Event()).path
+    assert list(folder.iterdir()) == [saved]
+
+
+def test_paused_download_continues_where_it_stopped(ranged_site: str, folder: Path) -> None:
+    cancelled, fractions = Event(), []
+
+    def pause_halfway(progress: Progress) -> None:
+        if (progress.fraction or 0) > 0.2:
+            cancelled.set()
+
+    [media] = find_media(f"{ranged_site}/large.mkv")
+    saving = Saving(folder, folder / ".unfinished", speed_limit=400_000)
+    with pytest.raises(Cancelled):
+        download(media, Choices(Format.MP4), saving, pause_halfway, cancelled)
+
+    def note(progress: Progress) -> None:
+        fractions.append(progress.fraction or 0)
+
+    saved = download(media, Choices(Format.MP4), saving, note, Event()).path
+    assert next(filter(None, fractions)) > 0.2
+    assert "Duration: 00:00:11.4" in streams(saved)
+
+
+@pytest.mark.parametrize("file_format", [Format.MP4, Format.MP3])
+def test_only_a_part_is_downloaded(site: str, folder: Path, file_format: Format) -> None:
+    choices = Choices(file_format, subtitles=True, part=(1.0, 2.5))
+    saving, updates = Saving(folder, folder / ".unfinished"), []
+    saved = download(Media(f"{site}/song.html"), choices, saving, updates.append, Event()).path
+    seconds = length_in_seconds(streams(saved))
+    assert 1.4 < seconds < 2.6
+    if file_format is Format.MP3:
+        assert seconds < 1.7
+        assert "[00:00.50]Second line" in saved.with_suffix(".lrc").read_text()
+
+
+def test_pausing_a_part_stops_at_once(slow_site: str, folder: Path) -> None:
+    cancelled = Event()
+    Timer(1.5, cancelled.set).start()
+    started = monotonic()
+    choices = Choices(Format.MP4, part=(0.0, 10.0))
+    with pytest.raises(Cancelled):
+        download(
+            Media(f"{slow_site}/large.mkv"),
+            choices,
+            Saving(folder, folder / ".unfinished"),
+            lambda _: None,
+            cancelled,
+        )
+    assert monotonic() - started < 8
+
+
+@pytest.mark.parametrize("file_format", [Format.MP3, Format.M4A, Format.OPUS])
+def test_songs_get_the_same_loudness(site: str, folder: Path, file_format: Format) -> None:
+    saving = Saving(folder, folder / ".unfinished", same_loudness=True)
+    media = Media(f"{site}/clip.mp4")
+    saved = download(media, Choices(file_format), saving, lambda _: None, Event()).path
+    assert -14.6 < loudness_of(saved) < -13.4
+
+
+@pytest.mark.parametrize(
+    ("sorting", "subfolder"), [(Sorting.ARTIST, "Some Artist"), (Sorting.PLAYLIST, "Mix_1")]
+)
+def test_downloads_are_sorted_into_folders(
+    site: str, folder: Path, sorting: Sorting, subfolder: str
+) -> None:
+    saving = Saving(folder, folder / ".unfinished", sorting)
+    media = Media(f"{site}/song.html", playlist_title="Mix/1")
+    saved = download(media, Choices(Format.MP3), saving, lambda _: None, Event()).path
+    assert saved.parent == folder / subfolder
 
 
 @pytest.mark.parametrize(
@@ -123,7 +212,13 @@ def test_cancel_leaves_nothing_behind(site: str, folder: Path, stage: str) -> No
 def test_bad_links_explain_themselves(site: str, folder: Path, link: str, message: str) -> None:
     media = Media(link.format(site=site))
     with pytest.raises(Failed, match=message):
-        download(media, Choices(Format.MP4), folder, lambda _: None, Event())
+        download(
+            media,
+            Choices(Format.MP4),
+            Saving(folder, folder / ".unfinished"),
+            lambda _: None,
+            Event(),
+        )
     assert not list(folder.iterdir())
 
 
@@ -217,7 +312,8 @@ def test_subtitle_language(original: str | None, chosen: str) -> None:
 def test_speed_limit_is_kept(site: str, folder: Path) -> None:
     [media] = find_media(f"{site}/large.mkv")
     started = monotonic()
-    download(media, Choices(Format.MP4), folder, lambda _: None, Event(), speed_limit=500_000)
+    saving = Saving(folder, folder / ".unfinished", speed_limit=500_000)
+    download(media, Choices(Format.MP4), saving, lambda _: None, Event())
     assert monotonic() - started > 1.5
 
 

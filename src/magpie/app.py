@@ -1,20 +1,34 @@
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Signal
-from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QScreen, QShortcut, QShowEvent
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QKeySequence,
+    QResizeEvent,
+    QScreen,
+    QShortcut,
+    QShowEvent,
+)
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QStackedWidget, QWidget
 
 from magpie import style
+from magpie.destinations import DropTargets, screens_for, web_links
 from magpie.download_page import DownloadJob, DownloadPage
 from magpie.editor_page import EditorPage
 from magpie.files import SavedFile
 from magpie.history_page import HistoryPage
 from magpie.information_page import InformationPage
+from magpie.notifications import Notifier
 from magpie.playlists import PlaylistMemory
 from magpie.style import px
-from magpie.tools_page import ToolsPage
+from magpie.tools_page import TOOL_NAMES, ToolsPage
 from magpie.updater import download_update
-from magpie.widgets import column, push_button, run_in_background
+from magpie.widgets import column, local_files, push_button, run_in_background
 from magpie.work import clock
 
 SCREEN_NAMES = ("Download", "History", "Editor", "Information", "Tools")
@@ -31,7 +45,11 @@ class Window(QWidget):
         super().__init__(objectName="window")
         self.settings = QSettings("magpie", "magpie")
         self.zoom = float(self.settings.value("zoom", 1))
-        self.download = DownloadPage(self.settings, PlaylistMemory(data_folder / "playlists.json"))
+        self.download = DownloadPage(
+            self.settings,
+            PlaylistMemory(data_folder / "playlists.json"),
+            data_folder / "queue.json",
+        )
         self.history = HistoryPage(data_folder / "history.json")
         self.editor = EditorPage()
         self.information = InformationPage()
@@ -43,7 +61,9 @@ class Window(QWidget):
             self.information,
             self.tools,
         )
+        self.players = (self.download.player, self.history.player, self.information.player)
         self.unseen_files = 0
+        self.notifier = Notifier()
 
         self.create_sidebar()
         layout = QHBoxLayout(self)
@@ -51,12 +71,22 @@ class Window(QWidget):
         layout.setSpacing(0)
         layout.addWidget(self.sidebar)
         layout.addWidget(self.pages, stretch=1)
+        self.setAcceptDrops(True)
+        self.drop_targets = DropTargets(self.pages)
 
         self.download.saved.connect(self.remember_file)
         self.history.about_to_change.connect(self.close_files)
         self.information.about_to_change.connect(self.close_files)
         self.editor.about_to_change.connect(self.close_players)
-        self.history.open_requested.connect(self.open_files)
+        for page in (self.download, self.history):
+            page.open_requested.connect(self.open_files)
+        self.download.queue_finished.connect(
+            lambda done, failed: self.notify("Downloaded", done, failed)
+        )
+        self.tools.convert.queue_finished.connect(
+            lambda done, failed: self.notify("Converted", done, failed)
+        )
+        self.notifier.clicked.connect(self.come_forward)
         self.update_downloaded.connect(self.remember_update)
         self.add_shortcuts()
         self.show_page(0)
@@ -92,7 +122,7 @@ class Window(QWidget):
 
     def show_page(self, number: int) -> None:
         if number != self.pages.currentIndex():
-            for player in (self.editor, self.history.player, self.information.player):
+            for player in (self.editor, *self.players):
                 player.media.pause()
         self.pages.setCurrentIndex(number)
         if self.pages.currentWidget() is self.history:
@@ -125,9 +155,9 @@ class Window(QWidget):
         if screen == "Information":
             self.information.add_items(files)
         else:
-            page = self.editor if screen == "Editor" else self.tools.convert
+            page = self.editor if screen == "Editor" else self.tools.named(screen)
             page.add_files([file.path for file in files])
-        if screen == "Convert":
+        if screen in TOOL_NAMES:
             self.tools.show_tool(screen)
             screen = "Tools"
         self.show_page(SCREEN_NAMES.index(screen))
@@ -138,9 +168,58 @@ class Window(QWidget):
             self.editor.release()
 
     def close_players(self, files: list[Path]) -> None:
-        for player in (self.history.player, self.information.player):
+        for player in self.players:
             if player.file in files:
                 player.release()
+
+    # Dropping links and files
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        screens = screens_for(local_files(event.mimeData()))
+        if web_links(event.mimeData()):
+            event.acceptProposedAction()
+        elif screens and self.pages.currentWidget() in (self.download, self.history):
+            self.drop_targets.offer(screens)
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        position = event.position().toPoint()
+        self.drop_targets.point_at(self.drop_targets.mapFrom(self, position))
+        if web_links(event.mimeData()) or self.drop_targets.pointed_at:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, _: QDragLeaveEvent) -> None:
+        self.drop_targets.hide()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        self.drop_targets.hide()
+        event.acceptProposedAction()
+        if links := web_links(event.mimeData()):
+            self.show_page(0)
+            for link in links:
+                self.download.add_link(link)
+        elif self.drop_targets.pointed_at:
+            files = [SavedFile(file) for file in local_files(event.mimeData())]
+            self.open_files(self.drop_targets.pointed_at, files)
+
+    # Notifications
+
+    def notify(self, what: str, done: int, failed: int) -> None:
+        if self.isActiveWindow():
+            return
+        files = f"{what} {done} {'file' if done == 1 else 'files'}" if done else ""
+        problem = f"{failed} failed" if failed else ""
+        self.notifier.show(". ".join(filter(None, (files, problem))))
+
+    def come_forward(self, token: str) -> None:
+        if token:
+            # Wayland lets a window come forward only with proof that someone clicked.
+            os.environ["XDG_ACTIVATION_TOKEN"] = token
+        self.showNormal() if self.isMinimized() else self.show()
+        self.raise_()
+        self.activateWindow()
 
     # Size
 
@@ -189,6 +268,7 @@ class Window(QWidget):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.hide()
+        self.notifier.hide()
         for page in self.screens:
             page.shut_down()
         event.accept()

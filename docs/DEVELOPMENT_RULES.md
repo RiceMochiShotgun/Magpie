@@ -22,10 +22,12 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 ## Structure
 
 - `downloader.py` is the only file that touches yt-dlp, and `ffmpeg.py` the only one that runs ffmpeg directly.
-- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `cue_points.py`, `serato.py`, `video_tags.py`, `lyrics.py`, `pictures.py` and `pdf.py`.
-- `files.py` names, moves and renames files, and `tags.py` reads and writes tags and covers. `marks.py` reads and writes timed lines, such as lyrics, subtitles and tracklists. `history_file.py` and `playlists.py` remember things between sessions. `work.py` holds the progress and errors that both kinds of work share.
-- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `editor_page.py`, `information_page.py` and `tools_page.py`, which holds `convert_page.py` and `pdf_page.py`. `edit_panel.py`, `mark_table.py`, `trim_bar.py` and `video_view.py` belong to the editor.
+- Each tool has its own file that knows nothing about the window: `converter.py`, `editing.py`, `tempo.py`, `cue_points.py`, `serato.py`, `video_tags.py`, `lyrics.py`, `loudness.py`, `shrinking.py`, `joining.py`, `pictures.py` and `pdf.py`.
+- `files.py` names, moves and renames files, and `tags.py` reads and writes tags and covers. `marks.py` reads and writes timed lines, such as lyrics, subtitles and tracklists. `after_download.py` finishes new songs with these tools. `history_file.py`, `queue_file.py` and `playlists.py` remember things between sessions. `work.py` holds the progress and errors that both kinds of work share.
+- `app.py` is the window with its sidebar. Each screen has its own file: `download_page.py`, `history_page.py`, `editor_page.py`, `information_page.py` and `tools_page.py`, which holds `convert_page.py`, `join_page.py` and `pdf_page.py`. `download_panels.py` belongs to the download screen. `edit_panel.py`, `mark_table.py`, `trim_bar.py` and `video_view.py` belong to the editor.
 - Screens share their parts: `cards.py` draws the lists, `jobs.py` runs them one at a time, `task.py` runs any other slow work, `player.py` plays files, `song_player.py` plays songs in the editor through `stretch.py` so their tempo can change without a gap, and `widgets.py` builds buttons and layouts.
+- `destinations.py` lists which screens can open a file. "Open in" and the drop targets both use it, so a new tool is added there once.
+- `undo.py` remembers the steps in the editor, and `notifications.py` shows the system's notifications.
 - `style.py` holds every colour and size.
 - The window is built with Qt (PySide6), which runs natively on Windows and Wayland.
 - `updater.py` keeps yt-dlp current, and `main.py` puts the newest version in place before anything imports it.
@@ -37,13 +39,14 @@ How we build this app. If a rule gets in the way of a clearer program, change th
 
 - Catch errors where we can tell the person something useful. Otherwise let them surface.
 - Never report success without a saved file, and never hide a skipped item.
-- A cancelled or failed download leaves no partial files behind, and never overwrites an existing file.
+- A download that was paused or broke off keeps its partial files in a hidden folder for as long as its row is in the queue, so it can continue. Nothing else leaves partial files behind, and nothing overwrites an existing file.
 
 ## App style
 
 - **Sleek and dark, always.** Near-black background, slightly lighter surfaces, no hard borders.
 - **Pastel red is the only highlight.** It marks the main button, the current choice, progress and problems. Everything else is neutral grey, except the trim handles, which are pastel blue to stand out from cue points.
 - **One job per screen.** The sidebar switches between them, and each has one main button.
+- **No new screens for new features.** A feature goes where its file is at that moment, in a menu that is already there or a button that shows only when it applies.
 - **Everything scales.** Write sizes through `px()` and build layouts with `row()` and `column()`, so they follow the monitor and the zoom.
 - **Show little at once.** A row is a thumbnail, a title, one line of detail and its format. Row actions appear on hover, and thumbnails load only for visible rows.
 - **Hide what does not apply.** Quality shows only for MP4, and renaming only once a file is selected.

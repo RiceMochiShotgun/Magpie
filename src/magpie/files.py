@@ -1,21 +1,35 @@
 import re
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import chain, count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from uuid import uuid4
 from zipfile import ZIP_STORED, ZipFile
 
 from magpie.work import Cancelled, Progress
 
 LYRICS = ".lrc"
+UNFINISHED = ".unfinished-"
 
 
 def unfinished_folder(folder: Path) -> TemporaryDirectory:
     # The system's temporary folder can be in memory, which is too small for long videos.
     folder.mkdir(parents=True, exist_ok=True)
-    return TemporaryDirectory(prefix=".unfinished-", dir=folder, ignore_cleanup_errors=True)
+    return TemporaryDirectory(prefix=UNFINISHED, dir=folder, ignore_cleanup_errors=True)
+
+
+def lasting_unfinished_folder(folder: Path) -> Path:
+    """A hidden folder for a download that can be paused, so it stays until someone deletes it."""
+    return folder / f"{UNFINISHED}{uuid4().hex[:12]}"
+
+
+def delete_unfinished(folder: Path) -> None:
+    # The path may come from a saved file, so nothing else can ever be deleted here.
+    if folder.name.startswith(UNFINISHED.rstrip("-")):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def unused_name(folder: Path, name: str, *suffixes: str) -> str:

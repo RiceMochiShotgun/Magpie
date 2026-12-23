@@ -1,17 +1,18 @@
 from PySide6.QtWidgets import QStackedWidget, QWidget
 
 from magpie.convert_page import ConvertPage
+from magpie.join_page import JoinPage
 from magpie.pdf_page import PdfPage
 from magpie.widgets import column, row, tab_buttons
 
-TOOL_NAMES = ("Convert", "PDF")
+TOOL_NAMES = ("Convert", "Join", "PDF")
 
 
 class ToolsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.convert, self.pdf = ConvertPage(), PdfPage()
-        self.tools = (self.convert, self.pdf)
+        self.convert, self.join, self.pdf = ConvertPage(), JoinPage(), PdfPage()
+        self.tools = (self.convert, self.join, self.pdf)
         self.stack = QStackedWidget()
         for tool in self.tools:
             self.stack.addWidget(tool)
@@ -22,6 +23,9 @@ class ToolsPage(QWidget):
         column(row(*self.tabs.buttons(), None), parent=bar, margin=12)
         layout = column(bar, self.stack, parent=self, gap=0)
         layout.setStretchFactor(self.stack, 1)
+
+    def named(self, name: str) -> QWidget:
+        return self.tools[TOOL_NAMES.index(name)]
 
     def show_tool(self, name: str) -> None:
         number = TOOL_NAMES.index(name)

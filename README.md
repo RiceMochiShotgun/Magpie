@@ -11,11 +11,21 @@ To update, install the newer version the same way. Your settings and history sta
 
 ## Use
 
-**Download:** pick a format, then paste a link. A playlist link adds every item, and following it lets you fetch only what is new later. The Playlists menu shows the ones you follow and can clear what they remember. Drag rows to reorder them, or click a row's format to change it. Subtitles puts them inside videos and saves an `.lrc` file next to songs, which Virtual DJ shows as lyrics. The speed limit is at the bottom.
+**Download:** pick a format, then paste a link or drop one anywhere on the window. A playlist link adds every item. *Choose items* keeps only the ones you want, and following a playlist lets you fetch only what is new later. The Playlists menu shows the ones you follow and can clear what they remember. Drag rows to reorder them, or click a row's format to change it. Right-click a row to download only a part of it. Subtitles puts them inside videos and saves an `.lrc` file next to songs, which Virtual DJ shows as lyrics.
 
-**History:** your finished files. It is saved as you go and comes back when you open the app. Play files, rename them or pack them into one ZIP. You can also save the list, load one or clear it, which never deletes files.
+Pause keeps what was downloaded, and Download continues it, even after closing Magpie. Finished files stay in the list, where you can play them or right-click to open them in another tool. At the bottom you choose:
 
-**Editor:** drop in a video or a song. The spacebar plays and pauses.
+- the folder, and whether files are sorted into folders by artist or playlist
+- how fast Magpie may download
+- what happens to every new song: the same loudness, and finding its BPM, lyrics and cue points
+
+A notification tells you when the queue is done while you use another window.
+
+**History:** your finished files, with a search on names, artists and titles. It is saved as you go and comes back when you open the app. Play files, rename them or pack them into one ZIP. You can also save the list, load one or clear it, which never deletes files.
+
+Drop a file on Download or History to see every tool that can open it.
+
+**Editor:** drop in a video or a song. The spacebar plays and pauses, Ctrl+Z goes back one step and Ctrl+Shift+Z forward again. Zoom into the waveform with Ctrl and the mouse wheel, and move along it with the wheel alone.
 
 - *Edit* trims it and changes its volume and speed. Videos can be cropped and rotated, and any picture can be saved as a photo. Songs change tempo without changing pitch, by percentage or to a BPM you type or scroll to. Default is the song's own BPM at 100%, and you can set it yourself.
 - *Split* cuts it into several files. Chapters appear as ready-made cuts, and you can paste a tracklist.
@@ -27,7 +37,8 @@ To update, install the newer version the same way. Your settings and history sta
 
 **Tools:**
 
-- *Convert* changes the format of videos, music, pictures and subtitles, makes GIFs and shrinks photos. The originals are never changed.
+- *Convert* changes the format of videos, music, pictures and subtitles, makes GIFs and shrinks photos. It can also shrink a video to a size you choose, and bring songs to the same loudness. The originals are never changed.
+- *Join* puts songs or videos behind each other in one file, with a chapter for each, so Split can take them apart again.
 - *PDF* combines PDFs and pictures. Drag pages into order, rotate or delete them, then save one PDF, separate PDFs or pictures.
 
 Ctrl with plus or minus makes everything larger or smaller, and Ctrl+0 resets it.

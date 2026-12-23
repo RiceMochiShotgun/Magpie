@@ -1,9 +1,11 @@
 from collections.abc import Iterable
+from math import ceil, log2
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QEnterEvent,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -11,11 +13,14 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
     QPixmap,
+    QResizeEvent,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import QWidget
 
 from magpie import style
 from magpie.style import px
+from magpie.widgets import push_button
 
 HEIGHT, TALL_HEIGHT = 64, 150
 HANDLE_WIDTH = 8
@@ -24,6 +29,17 @@ SHORTEST_SECONDS = 0.1
 NUDGE_SECONDS = 0.1
 SNAP_DISTANCE = 5
 CLICK_DISTANCE = 4
+MOST_BARS = 500
+SHORTEST_VIEW_SECONDS = 2
+ZOOM_STEP = 1.25
+BUTTON_ZOOM = 2
+SCROLL_SHARE = 0.1
+DEGREES_PER_NOTCH = 120
+FRAME_MILLISECONDS = 16
+GLIDE = 0.3
+SMALLEST_GLIDE_SECONDS = 0.001
+# A larger step than this is a jump to another place, not normal playing.
+LONGEST_STEP_SECONDS = 1
 
 
 class TrimBar(QWidget):
@@ -44,12 +60,25 @@ class TrimBar(QWidget):
         self.last_held = "start"
         self.drawn_wave = QPixmap()
         self.drawn_looks: tuple = ()
+        self.timer = QTimer(self, interval=FRAME_MILLISECONDS)
+        self.timer.timeout.connect(self.glide)
+        self.zoom_out = push_button("", "zoom", "zoom-out", "Ctrl with the mouse wheel zooms too")
+        self.zoom_in = push_button("", "zoom", "zoom-in", "Ctrl with the mouse wheel zooms too")
+        for button, factor in ((self.zoom_out, 1 / BUTTON_ZOOM), (self.zoom_in, BUTTON_ZOOM)):
+            button.setParent(self)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.ArrowCursor)
+            button.clicked.connect(lambda _, f=factor: self.zoom(f, self.place_to_zoom()))
+            button.hide()
         self.reset(0)
 
     def reset(self, seconds: float) -> None:
         self.length = self.end = seconds
         self.start = self.position = 0.0
         self.wave = np.zeros(0)
+        # The seconds at both ends of the bar, and where they glide to.
+        self.view = self.goal = (0.0, seconds)
+        self.timer.stop()
         self.show_marks([])
 
     def show_marks(
@@ -69,7 +98,12 @@ class TrimBar(QWidget):
         self.update()
 
     def show_position(self, seconds: float) -> None:
+        start, end = self.goal
+        has_jumped = abs(seconds - self.position) > LONGEST_STEP_SECONDS
+        was_shown = start <= self.position <= end
         self.position = seconds
+        if self.held == "" and (has_jumped or was_shown) and not start <= seconds <= end:
+            self.look_from(seconds - (end - start) * SCROLL_SHARE)
         self.update()
 
     def move_handle(self, handle: str, seconds: float) -> None:
@@ -81,13 +115,84 @@ class TrimBar(QWidget):
         self.update()
         self.trimmed.emit(getattr(self, handle))
 
+    # Zooming
+
+    @property
+    def is_zoomed(self) -> bool:
+        return self.goal[1] - self.goal[0] < self.length
+
+    def place_to_zoom(self) -> float:
+        start, end = self.goal
+        return self.position if start <= self.position <= end else (start + end) / 2
+
+    def zoom(self, factor: float, around: float) -> None:
+        """Shows less or more, while one moment stays in place."""
+        start, end = self.goal
+        shortest = min(SHORTEST_VIEW_SECONDS, self.length)
+        seconds = min(max((end - start) / factor, shortest), self.length)
+        self.look_from(around - (around - start) * seconds / max(end - start, 0.001), seconds)
+
+    def look_from(self, start: float, seconds: float | None = None) -> None:
+        seconds = seconds or self.goal[1] - self.goal[0]
+        start = min(max(start, 0), self.length - seconds)
+        self.goal = (start, start + seconds)
+        self.timer.start()
+        self.refresh_buttons()
+
+    def glide(self) -> None:
+        distances = [goal - now for goal, now in zip(self.goal, self.view, strict=True)]
+        if max(map(abs, distances)) < SMALLEST_GLIDE_SECONDS:
+            self.view = self.goal
+            self.timer.stop()
+        else:
+            start, end = (
+                now + distance * GLIDE for now, distance in zip(self.view, distances, strict=True)
+            )
+            self.view = (start, end)
+        self.update()
+
+    def refresh_buttons(self) -> None:
+        is_here = self.underMouse() and self.length > SHORTEST_VIEW_SECONDS
+        self.zoom_in.setVisible(is_here)
+        self.zoom_out.setVisible(is_here and self.is_zoomed)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        turned = event.angleDelta()
+        notches = (turned.y() or turned.x()) / DEGREES_PER_NOTCH
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.zoom(ZOOM_STEP**notches, self.seconds_at(event.position().x()))
+        elif self.is_zoomed:
+            start, end = self.goal
+            self.look_from(start - notches * SCROLL_SHARE * (end - start))
+        else:
+            event.ignore()
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        super().enterEvent(event)
+        self.refresh_buttons()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        super().leaveEvent(event)
+        self.refresh_buttons()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        side, gap = px(26), px(6)
+        for number, button in enumerate((self.zoom_in, self.zoom_out), start=1):
+            button.setFixedSize(QSize(side, side))
+            button.move(self.width() - px(HANDLE_WIDTH) - number * (side + gap), gap)
+
+    # Places
+
     def x_of(self, seconds: float) -> float:
+        start, end = self.view
         room = self.width() - 2 * px(HANDLE_WIDTH)
-        return px(HANDLE_WIDTH) + room * seconds / max(self.length, SHORTEST_SECONDS)
+        return px(HANDLE_WIDTH) + room * (seconds - start) / max(end - start, SHORTEST_SECONDS)
 
     def seconds_at(self, x: float) -> float:
+        start, end = self.view
         room = self.width() - 2 * px(HANDLE_WIDTH)
-        return min(max((x - px(HANDLE_WIDTH)) / room, 0), 1) * self.length
+        return start + min(max((x - px(HANDLE_WIDTH)) / room, 0), 1) * (end - start)
 
     def handle_at(self, x: float) -> str | int | None:
         # The start handle sits left of its moment and the end handle right of it.
@@ -161,10 +266,21 @@ class TrimBar(QWidget):
         painter.fillRect(QRectF(self.x_of(self.position), 0, px(2), self.height()), style.TEXT)
         for x in (left - px(HANDLE_WIDTH), right):
             painter.fillRect(QRectF(x, 0, px(HANDLE_WIDTH), self.height()), QColor(style.HANDLE))
+        if self.view[1] - self.view[0] < self.length:
+            first, last = (self.width() * seconds / self.length for seconds in self.view)
+            shown = QRectF(first, self.height() - px(3), last - first, px(3))
+            painter.fillRect(shown, QColor(style.MUTED))
 
     def wave_picture(self) -> QPixmap:
         """The wave is drawn again only when it changes, because the position moves all the time."""
-        looks = (self.size(), self.devicePixelRatioF(), self.start, self.end, id(self.wave))
+        looks = (
+            self.size(),
+            self.devicePixelRatioF(),
+            self.start,
+            self.end,
+            self.view,
+            id(self.wave),
+        )
         if looks != self.drawn_looks:
             self.drawn_wave = QPixmap(self.size() * self.devicePixelRatioF())
             self.drawn_wave.setDevicePixelRatio(self.devicePixelRatioF())
@@ -177,13 +293,25 @@ class TrimBar(QWidget):
 
     def paint_wave(self, painter: QPainter) -> None:
         middle, tallest = self.height() / 2, self.height() * 0.42
-        for number, loudness in enumerate(self.wave):
-            seconds = self.length * number / len(self.wave)
-            next_seconds = self.length * (number + 1) / len(self.wave)
+        for seconds, next_seconds, loudness in self.bars():
             is_kept = self.start <= seconds <= self.end
             x, half = self.x_of(seconds), max(loudness * tallest, 0.5)
             bar = QRectF(x, middle - half, self.x_of(next_seconds) - x, 2 * half)
             painter.fillRect(bar, QColor(style.MUTED if is_kept else style.SURFACE_SELECTED))
+
+    def bars(self) -> Iterable[tuple[float, float, float]]:
+        """The start, end and loudness of each bar in view, few enough to draw quickly."""
+        if not len(self.wave):
+            return []
+        per_second = len(self.wave) / self.length
+        shown = (self.view[1] - self.view[0]) * per_second
+        # Doubling the width keeps the bars in place while zooming and scrolling.
+        width = 2 ** max(ceil(log2(shown / MOST_BARS)), 0)
+        first = int(self.view[0] * per_second) // width * width
+        last = min(ceil(self.view[1] * per_second), len(self.wave))
+        places = np.arange(first, last, width)
+        loudest = np.maximum.reduceat(self.wave[first:last], places - first)
+        return zip(places / per_second, (places + width) / per_second, loudest, strict=True)
 
     def rescale(self, is_tall: bool) -> None:
         self.setFixedHeight(px(TALL_HEIGHT if is_tall else HEIGHT))

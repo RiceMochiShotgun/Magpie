@@ -8,6 +8,7 @@ import numpy as np
 from magpie.converter import GIF_PICTURE, MUSIC_CODECS, Kind, kind_of, output_options
 from magpie.ffmpeg import length_in_seconds, read_details, read_sound, run_ffmpeg
 from magpie.files import SavedFile, move_to_folder, safe_name, unfinished_folder, unused_name
+from magpie.loudness import limit_steps
 from magpie.lyrics import retime
 from magpie.marks import Mark, as_lyrics, as_srt
 from magpie.serato import can_hold_cues, write_cues
@@ -27,6 +28,7 @@ from magpie.work import Cancelled, Failed, Progress
 VIDEO_TARGETS = ("MP4", "GIF", "MP3", "M4A")
 WAVE_SAMPLE_RATE = 2000
 SLOWEST_ATEMPO = 0.5
+HIGHEST_PEAK = 0.97
 TURNS = {1: ["transpose=clock"], 2: ["hflip", "vflip"], 3: ["transpose=cclock"]}
 
 Report = Callable[[Progress], None]
@@ -224,8 +226,7 @@ def volume_steps(volume: float) -> list[str]:
     if volume == 1:
         return []
     # Loud songs would distort above their original volume without a limit.
-    limit = ["alimiter=limit=0.97:level=disabled"] if volume > 1 else []
-    return [f"volume={volume}", *limit]
+    return [f"volume={volume}", *(limit_steps(HIGHEST_PEAK) if volume > 1 else [])]
 
 
 def tempo_steps(speed: float) -> list[str]:

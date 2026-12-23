@@ -33,7 +33,9 @@ class JobPage(QWidget):
 
     progressed = Signal(object, object)
     finished = Signal(object, object)
+    queue_finished = Signal(int, int)
     verb = ""
+    stop_word = "Cancel"
 
     def __init__(self) -> None:
         super().__init__()
@@ -41,6 +43,7 @@ class JobPage(QWidget):
         self.jobs = self.view.cards
         self.primary = push_button(self.verb, "primary")
         self.running = False
+        self.succeeded = self.failed = 0
         self.active: Job | None = None
         self.cancelled = Event()
         self.threads: list[Thread] = []
@@ -61,6 +64,7 @@ class JobPage(QWidget):
     def start_or_cancel(self) -> None:
         self.running = not self.running
         if self.running:
+            self.succeeded = self.failed = 0
             self.start_next()
         else:
             self.stop_active()
@@ -70,6 +74,8 @@ class JobPage(QWidget):
         if self.running and not self.active and waiting:
             self.start(waiting[0])
         elif not self.active and not self.in_state(State.WAITING, State.PREPARING):
+            if self.running and self.succeeded + self.failed:
+                self.queue_finished.emit(self.succeeded, self.failed)
             self.running = False
         self.refresh_controls()
 
@@ -103,8 +109,10 @@ class JobPage(QWidget):
         job, self.active = self.active, None
         self.view.stop_gliding()
         if isinstance(result, Exception):
+            self.failed += 1
             self.fail(job, result)
         else:
+            self.succeeded += 1
             self.complete(job, result)
         self.jobs.refresh(job)
         self.start_next()
@@ -134,7 +142,7 @@ class JobPage(QWidget):
         pending = len(self.in_state(State.WAITING, State.PREPARING))
         self.primary.setEnabled(self.running or pending > 0)
         start_label = f"{self.verb} {pending}" if pending > 1 else self.verb
-        self.primary.setText("Cancel" if self.running else start_label)
+        self.primary.setText(self.stop_word if self.running else start_label)
 
     def rescale(self) -> None:
         self.view.scheduleDelayedItemsLayout()

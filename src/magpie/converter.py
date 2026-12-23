@@ -6,7 +6,9 @@ from threading import Event
 
 from magpie.ffmpeg import length_in_seconds, read_details, run_ffmpeg
 from magpie.files import move_to_folder, unfinished_folder
+from magpie.loudness import same_loudness_steps
 from magpie.pictures import ORIGINAL_SIZE, PictureSize, save_picture
+from magpie.shrinking import MEGABYTE, shrink
 from magpie.work import Cancelled, Failed, Progress
 
 
@@ -41,6 +43,7 @@ MUSIC_CODECS = {
 GIF_PICTURE = (
     "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"
 )
+SHRINKABLE = ("MP4", "MKV", "MOV")
 FORMATS_WITH_COVERS = ("MP3", "M4A", "FLAC")
 
 
@@ -55,13 +58,15 @@ def convert(
     on_progress: Callable[[Progress], None],
     cancelled: Event,
     picture_size: PictureSize = ORIGINAL_SIZE,
+    same_loudness: bool = False,
+    megabytes: float | None = None,
 ) -> Path:
     with unfinished_folder(source.parent) as unfinished:
         result = Path(unfinished) / f"{source.stem}.{target.lower()}"
         if kind_of(source) is Kind.PICTURE:
             save_picture(source, result, picture_size)
         else:
-            convert_media(source, target, result, on_progress, cancelled)
+            convert_media(source, target, result, on_progress, cancelled, same_loudness, megabytes)
         if cancelled.is_set():
             raise Cancelled
         return move_to_folder(result, source.parent)
@@ -73,10 +78,23 @@ def convert_media(
     result: Path,
     on_progress: Callable[[Progress], None],
     cancelled: Event,
+    same_loudness: bool,
+    megabytes: float | None,
 ) -> None:
     details = read_details(source)
-    arguments = ["-i", str(source), *output_options(source, target, details), str(result)]
+    if megabytes and needs_shrinking(source, details, megabytes):
+        shrink(source, result, details, megabytes, on_progress, cancelled)
+        return
+    options = output_options(source, target, details)
+    if same_loudness and (steps := same_loudness_steps(source)):
+        options += ["-af", ",".join(steps)]
+    arguments = ["-i", str(source), *options, str(result)]
     run_ffmpeg(arguments, length_in_seconds(details), on_progress, cancelled, "Converting")
+
+
+def needs_shrinking(source: Path, details: str, megabytes: float) -> bool:
+    can_be_copied = "Video: h264" in details
+    return not can_be_copied or source.stat().st_size > megabytes * MEGABYTE
 
 
 def output_options(source: Path, target: str, details: str) -> list[str]:

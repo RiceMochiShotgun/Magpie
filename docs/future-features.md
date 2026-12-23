@@ -8,7 +8,7 @@ What Magpie may get next. When a feature ships, it moves to [implemented-feature
 
 ## Still to check
 
-Everything agreed so far, apart from "Later", is built and described in [implemented-features.md](implemented-features.md). It still needs these checks:
+Everything agreed so far, apart from "Building now" and "Later", is built and described in [implemented-features.md](implemented-features.md). It still needs these checks:
 
 - [ ] Download a video, a song and a playlist from YouTube and other real sites.
 - [ ] Try every feature by hand on Windows; the automatic tests pass there.
@@ -21,6 +21,48 @@ Everything agreed so far, apart from "Later", is built and described in [impleme
 - [ ] Listen to a song and watch a video in the player and the editor.
 - [ ] Find the BPM of a few real songs whose tempo is known, and see whether Virtual DJ keeps it.
 - [ ] Convert HEIC photos from a real phone.
+
+## Building now
+
+Man agreed to all of these on 2026-12-23. The places and details are Claude's suggestions, which man can still change.
+
+### Keeping the app organized
+
+1. **No new screens in the sidebar.** Each screen answers one question: Download gets files, History finds them, Editor changes one of them, Information describes them, and Tools makes new files out of many.
+2. **A feature sits where its file is at that moment**, never in a separate list of features.
+3. **At most one new visible button per screen.** The rest goes into a menu that is already there, or appears only when it applies.
+4. **Set once, then out of the way.** Lasting choices sit in the bottom row of Download and show their current value.
+5. **The same words and icons everywhere.** Next steps on a download, "Open in" in History and the drop choices use one shared list, so a new tool appears in all three.
+
+### Download
+
+| # | Feature | Where it goes | How it works |
+|---|---|---|---|
+| 95 | Remember everything | nothing to see | The queue, its order and the choices for format, quality and subtitles come back after closing or a crash. Waiting items don't start by themselves. |
+| 96 | Next steps | the finished row | A finished download stays in the queue, below the waiting ones, with Play and Show folder on hover and "Open in" on right-click. "Clear finished", beside the notice above the queue, removes them. They are in History too, as now. |
+| 97 | Automatic steps | "After download" in the bottom row | A menu with checkmarks: Find BPM, Find lyrics, Find cue points, Same loudness. All start off. Songs only. The row says which step is running. A step that finds nothing never fails the download. |
+| 102 | Continue | "Cancel" becomes "Pause" | Pausing keeps what was downloaded, and Start continues it. A download that breaks off, for example because the connection drops, keeps its part too, and "Try again" continues it. Removing the row deletes the partial files. |
+| 104 | Part of a video | the row's right-click menu, "Only a part" | Two times, start and end. The row then shows them. Cuts may be off by a moment, so the Editor stays the tool for exact ones. |
+| 105 | Pick playlist items | "Choose items" beside the playlist notice | A list with checkmarks, all on, and one switch for all or none. Without it, everything is added as now. |
+| 106 | Folders | the folder button becomes a menu | Change folder, then: One folder, By artist, By playlist. |
+
+### History, Editor and Tools
+
+| # | Feature | Where it goes | How it works |
+|---|---|---|---|
+| 101 | Search | the top of History, replacing the hint about Ctrl and Shift | Filters while typing, on file name, artist and title. A menu beside it shows all, songs, videos or missing files. |
+| 99 | Undo step by step | Undo and Redo icons in the Editor, beside "Undo all" | Ctrl+Z and Ctrl+Shift+Z. One drag or one slide counts as one step. It covers trimming, speed, volume, crop, parts, lines and cue points, not saved files. |
+| 103 | Zoom the waveform | on the waveform itself | Ctrl with the wheel zooms at the pointer, the wheel alone moves sideways. Small plus and minus buttons appear on hover. Dragged handles keep snapping at the same distance on screen. |
+| 41 | Shrink a video | Convert, a size menu that appears for videos, like the one for photos | Original size, 10, 25, 50 or 100 MB, or typed. If the result would look bad, the resolution goes down too. A size that can't be reached is said before starting. |
+| 35 | Same loudness | "After download", and a switch in Convert that appears for music | One volume change for the whole song, so quiet parts stay quiet. Peaks are kept below distortion. |
+| 42 | Join | a third tab in Tools: Convert, Join, PDF | Works like PDF: add files, drag them into order, save as one. Songs with songs, videos with videos. Different sizes are fitted with black bars. |
+
+### Everywhere
+
+| # | Feature | How it works |
+|---|---|---|
+| 98 | Drop anything | A link dropped on any screen joins the queue. A file dropped on a screen that can use it opens there, as now. On Download and History, the window shows large targets: Editor, Information, Convert, Join, PDF, only those that fit the file. |
+| 100 | Notification | One when the queue finishes, with how many worked and failed, only while Magpie isn't the active window. Clicking it opens Magpie. |
 
 ## Later
 
@@ -50,12 +92,9 @@ Brainstormed on 2026-12-22 after man asked for the app to become a general tool 
 
 | # | Tool | What it does | Effort |
 |---|---|---|---|
-| 35 | Even out loudness | Bring songs to the same volume | small |
 | 36 | Trim silence | Cut the quiet start and end of songs | small |
 | 39 | Find duplicates | Spot the same song saved twice in a folder | medium |
 | 40 | Vocal remover | Split a song into vocals and instrumental; needs a large download, and Virtual DJ already separates stems live | large |
-| 41 | Shrink a video | Compress to a chosen size, for example to fit a chat app's limit | small |
-| 42 | Join | Put several videos or songs together into one file | medium |
 | 44 | Create subtitles | Write subtitles from speech on the computer itself; needs a large download | large |
 
 ## Ideas for more file types

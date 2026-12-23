@@ -1,9 +1,10 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
 from PySide6.QtCore import (
     QAbstractListModel,
+    QItemSelection,
     QItemSelectionModel,
     QModelIndex,
     QPersistentModelIndex,
@@ -279,6 +280,8 @@ class CardView(QListView):
     choice_requested = Signal(object, object)
     item_visible = Signal(object)
     selection_changed = Signal()
+    # Carries the item and the menu, so that a screen can add its own entries.
+    menu_opened = Signal(object, object)
 
     def __init__(self, reorderable: bool = False, multiselect: bool = False) -> None:
         super().__init__()
@@ -300,6 +303,27 @@ class CardView(QListView):
 
     def selected_items(self) -> list:
         return [self.cards.items[row] for row in sorted(i.row() for i in self.selectedIndexes())]
+
+    def shown_items(self) -> list:
+        return [item for row, item in enumerate(self.cards.items) if not self.isRowHidden(row)]
+
+    def show_only(self, is_wanted: Callable[[CardItem], bool]) -> None:
+        for row, item in enumerate(self.cards.items):
+            self.setRowHidden(row, not is_wanted(item))
+        # Something that can't be seen must not be changed along with the rest.
+        if len(self.shown_items()) < len(self.cards.items):
+            hidden = [item for item in self.selected_items() if item not in self.shown_items()]
+            self.select(hidden, QItemSelectionModel.SelectionFlag.Deselect)
+
+    def selectAll(self) -> None:
+        self.select(self.shown_items(), QItemSelectionModel.SelectionFlag.Select)
+
+    def select(self, items: list, change: QItemSelectionModel.SelectionFlag) -> None:
+        chosen = QItemSelection()
+        for item in items:
+            index = self.cards.index(self.cards.items.index(item))
+            chosen.select(index, index)
+        self.selectionModel().select(chosen, change)
 
     def start_gliding(self, item: CardItem) -> None:
         item.shown_fraction = 0
@@ -421,6 +445,7 @@ class CardView(QListView):
             menu.addAction(
                 action.label, lambda chosen=action: self.action_requested.emit(item, chosen)
             )
+        self.menu_opened.emit(item, menu)
         if self.reorderable and len(self.cards.items) > 1:
             menu.addSeparator()
             menu.addAction("Move to top", lambda: self.move_item(item, 0))

@@ -144,6 +144,13 @@ class EditPanel(QWidget):
         self.change_volume(100)
         self.change_speed(1.0)
 
+    def restore(self, speed: float, volume: float, shape: str) -> None:
+        self.choose_shape(shape)
+        self.bpm_field.keep_decimal_of((self.bpm or 0) * speed)
+        self.bpm_field.clearFocus()
+        self.volume_slider.setValue(round(volume * 100))
+        self.change_speed(speed)
+
     def use_bpm(self, bpm: float) -> None:
         """Takes the BPM of the song at 100% and leaves the speed alone."""
         self.bpm = bpm

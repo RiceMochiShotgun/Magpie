@@ -1,16 +1,19 @@
 import re
+import shutil
+import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from threading import Event
+from threading import Event, local
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import imageio_ffmpeg
 from deno import find_deno_bin
 from yt_dlp import YoutubeDL
+from yt_dlp.downloader import external
 from yt_dlp.postprocessor import (
     EmbedThumbnailPP,
     FFmpegEmbedSubtitlePP,
@@ -26,9 +29,14 @@ from yt_dlp.utils import (
     PostProcessingError,
     UnsupportedError,
     YoutubeDLError,
+    download_range_func,
 )
 
-from magpie.files import LYRICS, SavedFile, unfinished_folder, unused_name
+from magpie.converter import MUSIC_CODECS
+from magpie.ffmpeg import read_subtitles
+from magpie.files import LYRICS, SavedFile, delete_unfinished, safe_name, unused_name
+from magpie.loudness import same_loudness_steps
+from magpie.marks import as_srt, cut_marks, parse_srt
 from magpie.tags import split_artist
 from magpie.work import Cancelled, Failed, Progress
 
@@ -45,6 +53,12 @@ class Quality(StrEnum):
     P1080 = "1080p"
     P720 = "720p"
     P480 = "480p"
+
+
+class Sorting(StrEnum):
+    NONE = "One folder"
+    ARTIST = "By artist"
+    PLAYLIST = "By playlist"
 
 
 @dataclass(frozen=True)
@@ -69,6 +83,29 @@ class Choices:
     format: Format
     quality: Quality = Quality.BEST
     subtitles: bool = False
+    # The seconds where the wanted part starts and ends.
+    part: tuple[float, float] | None = None
+
+    @classmethod
+    def from_saved(cls, saved: dict[str, Any]) -> "Choices":
+        part = saved.get("part")
+        return cls(
+            Format(saved["format"]),
+            Quality(saved["quality"]),
+            saved["subtitles"],
+            tuple(part) if part else None,
+        )
+
+
+@dataclass(frozen=True)
+class Saving:
+    """Where and how a download is saved. The unfinished folder stays while it is paused."""
+
+    folder: Path
+    unfinished: Path
+    sorting: Sorting = Sorting.NONE
+    speed_limit: int | None = None
+    same_loudness: bool = False
 
 
 UNSUPPORTED_LINK = "This site or link isn't supported."
@@ -152,32 +189,37 @@ def fetch_thumbnail(url: str) -> bytes | None:
 def download(
     media: Media,
     choices: Choices,
-    folder: Path,
+    saving: Saving,
     on_progress: Callable[[Progress], None],
     cancelled: Event,
-    speed_limit: int | None = None,
 ) -> SavedFile:
+    saving.unfinished.mkdir(parents=True, exist_ok=True)
     try:
-        return try_download(media, choices, folder, on_progress, cancelled, speed_limit)
-    except Failed as error:
-        # Sites often refuse subtitles while the download itself still works.
-        if choices.subtitles and "subtitles" in str(error):
-            without_subtitles = replace(choices, subtitles=False)
-            return try_download(
-                media, without_subtitles, folder, on_progress, cancelled, speed_limit
-            )
-        raise
+        try:
+            saved = try_download(media, choices, saving, on_progress, cancelled)
+        except Failed as error:
+            # Sites often refuse subtitles while the download itself still works.
+            if not choices.subtitles or "subtitles" not in str(error):
+                raise
+            choices = replace(choices, subtitles=False)
+            saved = try_download(media, choices, saving, on_progress, cancelled)
     except DownloadCancelled as error:
         raise Cancelled from error
+    except Failed:
+        # A download that broke off can still continue later.
+        if not any(saving.unfinished.glob("*.part*")):
+            delete_unfinished(saving.unfinished)
+        raise
+    delete_unfinished(saving.unfinished)
+    return saved
 
 
 def try_download(
     media: Media,
     choices: Choices,
-    folder: Path,
+    saving: Saving,
     on_progress: Callable[[Progress], None],
     cancelled: Event,
-    speed_limit: int | None = None,
 ) -> SavedFile:
     finished_files: list[str] = []
 
@@ -195,40 +237,45 @@ def try_download(
         if status["status"] == "started":
             on_progress(Progress("Finishing"))
 
-    with unfinished_folder(folder) as unfinished:
-        options = {
-            **format_options(choices),
-            **item_options(media),
-            "paths": {"home": unfinished},
-            "outtmpl": "%(title).150B.%(ext)s",
-            "windowsfilenames": True,
-            "ratelimit": speed_limit,
-            "writethumbnail": True,
-            "writesubtitles": choices.subtitles,
-            "subtitleslangs": ["all", "-live_chat"],
-            "subtitlesformat": "vtt/srt/ttml/best",
-            "progress_hooks": [report_download],
-            "postprocessor_hooks": [report_conversion],
-            "post_hooks": [finished_files.append],
-        }
-        with open_downloader(media.url, options) as ydl:
-            ydl.add_post_processor(PrepareDetails(), when="video")
-            for step in finishing_steps(ydl, choices):
-                ydl.add_post_processor(step)
-            ydl.download([media.url])
-        if not finished_files:
-            raise Failed("Nothing to download at that link.")
-        stop_if_cancelled()
-        return keep(Path(finished_files[-1]), folder)
+    options = {
+        **format_options(choices),
+        **item_options(media),
+        **part_options(choices, saving, on_progress, cancelled),
+        "paths": {"home": str(saving.unfinished)},
+        "outtmpl": "%(title).150B.%(ext)s",
+        "windowsfilenames": True,
+        "ratelimit": saving.speed_limit,
+        "writethumbnail": True,
+        "writesubtitles": choices.subtitles,
+        "subtitleslangs": ["all", "-live_chat"],
+        "subtitlesformat": "vtt/srt/ttml/best",
+        "progress_hooks": [report_download],
+        "postprocessor_hooks": [report_conversion],
+        "post_hooks": [finished_files.append],
+    }
+    details = PrepareDetails()
+    with open_downloader(media.url, options) as ydl:
+        ydl.add_post_processor(details, when="video")
+        for step in finishing_steps(ydl, choices, saving.same_loudness):
+            ydl.add_post_processor(step)
+        ydl.download([media.url])
+    if not finished_files:
+        raise Failed("Nothing to download at that link.")
+    stop_if_cancelled()
+    group = {Sorting.ARTIST: details.main_artist, Sorting.PLAYLIST: media.playlist_title}
+    subfolder = safe_name(group.get(saving.sorting) or "")
+    return keep(Path(finished_files[-1]), saving.folder / subfolder)
 
 
 def keep(finished: Path, folder: Path) -> SavedFile:
+    folder.mkdir(parents=True, exist_ok=True)
     lyrics = next(finished.parent.glob(f"*{LYRICS}"), None)
     suffixes = [finished.suffix, *([LYRICS] if lyrics else [])]
     name = unused_name(folder, finished.stem, *suffixes)
+    # A paused download may have started on another disk, so renaming isn't enough.
     if lyrics:
-        lyrics.rename(folder / f"{name}{LYRICS}")
-    return SavedFile(finished.rename(folder / f"{name}{finished.suffix}"))
+        shutil.move(lyrics, folder / f"{name}{LYRICS}")
+    return SavedFile(Path(shutil.move(finished, folder / f"{name}{finished.suffix}")))
 
 
 def item_options(media: Media) -> dict[str, Any]:
@@ -250,17 +297,101 @@ def format_options(choices: Choices) -> dict[str, Any]:
     }
 
 
-def finishing_steps(ydl: YoutubeDL, choices: Choices) -> list[PostProcessor]:
+def part_options(
+    choices: Choices, saving: Saving, on_progress: Callable[[Progress], None], cancelled: Event
+) -> dict[str, Any]:
+    if not choices.part:
+        return {}
+    start, end = choices.part
+    progress_file = saving.unfinished / "progress.txt"
+    progress_file.unlink(missing_ok=True)
+
+    def watch() -> None:
+        if cancelled.is_set():
+            raise DownloadCancelled
+        if progress_file.exists():
+            times = re.findall(r"out_time_us=(\d+)", progress_file.read_text())
+            done = int(times[-1]) / 1_000_000 if times else 0
+            on_progress(Progress("Downloading", min(done / (end - start), 1)))
+
+    PatientPopen.running.watch = watch
+    return {
+        "download_ranges": download_range_func(None, [(start, end)]),
+        "external_downloader_args": {
+            "ffmpeg_o": ["-loglevel", "error", "-progress", str(progress_file)]
+        },
+    }
+
+
+class PatientPopen(external.Popen):
+    """Lets a download of only a part, which ffmpeg does, report its progress and be cancelled."""
+
+    running = local()
+
+    def wait(self, timeout: float | None = None) -> int:
+        watch = getattr(self.running, "watch", None)
+        while watch and timeout is None:
+            try:
+                return super().wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                watch()
+        return super().wait(timeout=timeout)
+
+
+external.Popen = PatientPopen
+
+
+def finishing_steps(
+    ydl: YoutubeDL, choices: Choices, same_loudness: bool = False
+) -> list[PostProcessor]:
     if choices.format is Format.MP4:
         convert = FFmpegVideoRemuxerPP(ydl, "mp4")
         subtitles = optional(FFmpegEmbedSubtitlePP)(ydl)
     else:
-        convert = FFmpegExtractAudioPP(ydl, choices.format.lower(), "0")
+        extract = SameLoudness if same_loudness else FFmpegExtractAudioPP
+        convert = extract(ydl, choices.format.lower(), "0")
         # Virtual DJ shows lyrics from an .lrc file that has the same name as the song.
         subtitles = optional(FFmpegSubtitlesConvertorPP)(ydl, LYRICS.removeprefix("."))
-    tags = optional(FFmpegMetadataPP)(ydl)
+    cut = [optional(CutSubtitles)(ydl, choices.part)] if choices.part else []
+    # The chapters belong to the whole video.
+    tags = optional(FFmpegMetadataPP)(ydl, add_chapters=not choices.part)
     cover = optional(EmbedThumbnailPP)(ydl)
-    return [convert, *([subtitles] if choices.subtitles else []), tags, cover]
+    return [convert, *([*cut, subtitles] if choices.subtitles else []), tags, cover]
+
+
+class SameLoudness(FFmpegExtractAudioPP):
+    """Changes the volume while converting, so that quality is lost only once."""
+
+    def get_audio_codec(self, path: str) -> str:
+        # Another volume always needs a conversion, even when the format already fits.
+        return "unknown"
+
+    def run_ffmpeg(self, path: str, out_path: str, codec: str, more_opts: list[str]) -> None:
+        steps = same_loudness_steps(Path(path))
+        encoder, *options = next(
+            codec for name, codec in MUSIC_CODECS.items() if out_path.endswith(name.lower())
+        )
+        volume = ["-af", ",".join(steps)] if steps else []
+        super().run_ffmpeg(path, out_path, encoder, [*volume, *options])
+
+
+class CutSubtitles(PostProcessor):
+    """Fits the subtitles of a whole video to the part that was downloaded."""
+
+    def __init__(self, ydl: YoutubeDL, part: tuple[float, float]) -> None:
+        super().__init__(ydl)
+        self.part = part
+
+    def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
+        whole, info["requested_subtitles"] = info.get("requested_subtitles") or {}, {}
+        for language, subtitles in whole.items():
+            lines = parse_srt(read_subtitles(Path(subtitles.get("filepath") or "")))
+            if kept := cut_marks(lines, *self.part):
+                cut = Path(self.get_param("paths")["home"]) / f"{language}.srt"
+                cut.write_text(as_srt(kept), encoding="utf-8")
+                info["__files_to_move"][str(cut)] = str(cut)
+                info["requested_subtitles"][language] = {"filepath": str(cut), "ext": "srt"}
+        return [], info
 
 
 def optional(step: type[PostProcessor]) -> type[PostProcessor]:
@@ -276,8 +407,11 @@ def optional(step: type[PostProcessor]) -> type[PostProcessor]:
 
 
 class PrepareDetails(PostProcessor):
+    main_artist = ""
+
     def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
         artist, title = artist_and_title(info)
+        self.main_artist = (info.get("artists") or [artist])[0]
         info |= {"meta_artist": artist, "meta_title": title}
         # yt-dlp would fill these with the page's link and full description.
         info |= {"meta_comment": "", "meta_purl": "", "meta_description": "", "meta_synopsis": ""}

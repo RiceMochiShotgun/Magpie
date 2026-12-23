@@ -18,7 +18,7 @@ def page(window: object, tmp_path: Path) -> DownloadPage:
 def follow(page: DownloadPage, link: str) -> None:
     page.add_link(link)
     wait_until(lambda: not page.in_state(State.PREPARING))
-    page.notice_action.click()
+    page.notice_buttons[-1].click()
 
 
 def check(page: DownloadPage) -> int:
@@ -34,19 +34,19 @@ def test_only_new_items_are_added(page: DownloadPage, site: str, tmp_path: Path)
     page.remove(page.jobs.items[1])
     page.primary.click()
     wait_until(lambda: not page.running)
-    assert check(page) == 1
+    assert check(page) == 2  # One of them is finished.
     assert "1 new item." in page.notice.text()
 
     # Removing an item that a check added means it isn't wanted.
     page.perform(page.jobs.items[0], Action.REMOVE)
-    assert check(page) == 0
+    assert check(page) == 1
 
     saved = PlaylistMemory(tmp_path / "playlists.json")
     assert [playlist.title for playlist in saved.followed] == ["Two"]
     assert len(saved.downloaded) == 2
 
     page.forget_downloads()
-    assert check(page) == 2
+    assert check(page) == 3
 
 
 def test_playlist_can_be_unfollowed(page: DownloadPage, site: str) -> None:

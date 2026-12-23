@@ -2,7 +2,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from threading import Thread
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -39,6 +39,10 @@ def pick_files(parent: QWidget, description: str, extensions: str) -> list[Path]
     return [Path(name) for name in names]
 
 
+def local_files(dragged: QMimeData) -> list[Path]:
+    return [Path(url.toLocalFile()) for url in dragged.urls() if url.isLocalFile()]
+
+
 class FileDrop:
     """Lets a screen take files that are dropped on it."""
 
@@ -50,13 +54,12 @@ class FileDrop:
         raise NotImplementedError
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls():
+        # Links are left to the window, which adds them to the queue.
+        if local_files(event.mimeData()):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        self.add_files(
-            [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        )
+        self.add_files(local_files(event.mimeData()))
         event.acceptProposedAction()
 
 
@@ -99,7 +102,9 @@ def tab_buttons(parent: QWidget, names: Iterable[str]) -> QButtonGroup:
     return group
 
 
-def menu_button(text: str, choices: Iterable[str], on_choice: Callable[..., None]) -> QPushButton:
+def menu_button(
+    text: str, choices: Iterable[str] = (), on_choice: Callable[..., None] | None = None
+) -> QPushButton:
     button = QPushButton(text)
     menu = QMenu(button)
     for choice in choices:

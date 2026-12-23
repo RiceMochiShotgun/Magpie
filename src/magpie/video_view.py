@@ -1,5 +1,5 @@
-from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QResizeEvent
+from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen, QResizeEvent
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
     QFrame,
@@ -134,6 +134,8 @@ class CropBox(QGraphicsItem):
 class VideoView(QGraphicsView):
     """Plays a video turned and with a box over the part to keep."""
 
+    cropped = Signal()
+
     def __init__(self) -> None:
         super().__init__()
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -166,6 +168,10 @@ class VideoView(QGraphicsView):
         is_sideways = self.quarter_turns % 2 == 1
         self.crop_box.fill(self.crop_box.frame, 1 / ratio if ratio and is_sideways else ratio)
         self.crop_box.setVisible(is_on)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        super().mouseReleaseEvent(event)
+        self.cropped.emit()
 
     def fit(self) -> None:
         self.resetTransform()

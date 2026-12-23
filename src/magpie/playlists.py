@@ -2,7 +2,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from magpie.downloader import Choices, Format, Media, Quality
+from magpie.downloader import Choices, Media
 from magpie.files import write_safely
 
 
@@ -27,15 +27,7 @@ class PlaylistMemory:
         try:
             content = json.loads(self.file.read_text(encoding="utf-8"))
             self.followed = [
-                Playlist(
-                    saved["url"],
-                    saved["title"],
-                    Choices(
-                        Format(saved["choices"]["format"]),
-                        Quality(saved["choices"]["quality"]),
-                        saved["choices"]["subtitles"],
-                    ),
-                )
+                Playlist(saved["url"], saved["title"], Choices.from_saved(saved["choices"]))
                 for saved in content["followed"]
             ]
             self.downloaded = set(content["downloaded"])

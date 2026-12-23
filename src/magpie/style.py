@@ -66,9 +66,14 @@ QPushButton:hover, QPushButton:focus {{ background: {SURFACE_HOVER}; }}
 QPushButton:checked {{ color: {ACCENT}; font-weight: 600; }}
 QPushButton[look="quiet"] {{ background: transparent; color: {MUTED}; padding: 0 {px(6)}px; }}
 QPushButton[look="quiet"]:hover, QPushButton[look="quiet"]:focus {{ color: {TEXT}; }}
+QPushButton[look="quiet"][menu="true"] {{ text-align: left; padding-right: {px(16)}px; }}
 QPushButton[look="highlighted"] {{
     background: transparent; color: {ACCENT}; padding: 0 {px(6)}px;
 }}
+QPushButton[look="zoom"] {{
+    background: {BACKGROUND}; border-radius: {px(6)}px; padding: 0; min-height: 0;
+}}
+QPushButton[look="zoom"]:hover {{ background: {SURFACE_HOVER}; }}
 QPushButton[look="screen"] {{
     background: transparent; color: {MUTED}; text-align: left; min-height: {px(42)}px;
 }}
@@ -127,6 +132,17 @@ QMenu::item {{
     padding: {px(7)}px {px(24)}px {px(7)}px {px(12)}px; border-radius: {px(6)}px;
 }}
 QMenu::item:selected {{ background: #38383f; }}
+QMenu QCheckBox {{ padding: {px(7)}px {px(24)}px {px(7)}px {px(12)}px; color: {TEXT}; }}
+QMenu::indicator, QListWidget::indicator {{
+    width: {px(16)}px; height: {px(16)}px; border-radius: {px(5)}px; background: {BACKGROUND};
+    left: {px(8)}px;
+}}
+QMenu::indicator:checked, QListWidget::indicator:checked {{
+    background: {ACCENT}; image: url({(ICONS / "check.svg").as_posix()});
+}}
+QListWidget::indicator {{ left: 0; background: {SURFACE_SELECTED}; }}
+QListWidget::item {{ min-height: {px(34)}px; padding: 0 {px(6)}px; border-radius: {px(8)}px; }}
+QListWidget::item:hover {{ background: {SURFACE}; }}
 QScrollBar:vertical {{ background: transparent; width: {px(8)}px; }}
 QScrollBar::handle:vertical {{
     background: #3a3a41; border-radius: {px(4)}px; min-height: {px(32)}px;

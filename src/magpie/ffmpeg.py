@@ -68,6 +68,20 @@ def start_reading_sound(file: Path, sample_rate: int, channels: int) -> subproce
     )
 
 
+def read_loudness(file: Path) -> str:
+    """The loudness and highest peak of the first sound, as ffmpeg describes them."""
+    command = [ffmpeg(), "-hide_banner", "-nostats", "-nostdin", "-i", str(file), "-map", "0:a:0"]
+    described = subprocess.run(
+        [*command, "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=HIDE_CONSOLE,
+    ).stderr
+    return described.rpartition("Summary:")[2]
+
+
 def read_subtitles(file: Path) -> str:
     """The first subtitles in the file as SRT, or nothing when it has none."""
     command = [ffmpeg(), "-nostdin", "-loglevel", "error", "-i", str(file)]

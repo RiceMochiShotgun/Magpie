@@ -1,10 +1,10 @@
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
 
 import numpy as np
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QSlider, QWidget
@@ -46,6 +46,7 @@ from magpie.tags import SUFFIXES, TagError, bpm_text, read_default_bpm, whole_bp
 from magpie.task import Task
 from magpie.tempo import find_tempo
 from magpie.trim_bar import TrimBar
+from magpie.undo import Steps
 from magpie.video_view import VideoView
 from magpie.widgets import (
     FileDrop,
@@ -61,10 +62,27 @@ from magpie.widgets import (
 from magpie.work import Failed, Progress
 
 EDIT, SPLIT, WORDS = range(3)
-WAVE_COLUMNS = 400
+WAVE_COLUMNS_PER_SECOND, MOST_WAVE_COLUMNS = 100, 200_000
+STEP_AFTER_MILLISECONDS = 350
 # Full volume is needed to preview 125%, so everything else plays a little quieter.
 PREVIEW_VOLUME = 0.8
 SNAP_SECONDS = 0.5
+
+
+@dataclass(frozen=True)
+class Look:
+    """Everything that undoing can bring back."""
+
+    kept: tuple[float, float]
+    speed: float
+    volume: float
+    shape: str
+    crop_box: QRectF
+    quarter_turns: int
+    parts: list[Mark]
+    words: list[Mark]
+    hidden_cues: list[Mark]
+    has_new_cues: bool
 
 
 class EditorPage(FileDrop, QWidget):
@@ -83,6 +101,9 @@ class EditorPage(FileDrop, QWidget):
         self.hidden_cues: list[Mark] = []
         self.beats = np.zeros(0)
         self.has_new_cues = False
+        self.steps = Steps()
+        # One drag or one turn of the wheel makes many changes, which count as one step.
+        self.step_timer = QTimer(self, interval=STEP_AFTER_MILLISECONDS, singleShot=True)
         self.create_controls()
         self.arrange_controls()
         self.connect_signals()
@@ -125,6 +146,8 @@ class EditorPage(FileDrop, QWidget):
         self.open_words = push_button("Open subtitles or lyrics")
 
         self.notice = Notice()
+        self.undo = push_button("", "quiet", "undo", "Undo (Ctrl+Z)")
+        self.redo = push_button("", "quiet", "redo", "Redo (Ctrl+Shift+Z)")
         self.reset = push_button("Undo all", "quiet")
         self.save_words_as_lyrics = push_button(
             "Save as lyrics", "quiet", hint="Saves an .lrc file, which Virtual DJ shows with a song"
@@ -136,7 +159,14 @@ class EditorPage(FileDrop, QWidget):
         top = row(self.open, self.title, *self.modes.buttons())
         top.setStretchFactor(self.title, 1)
         bottom = row(
-            self.notice, self.reset, self.save_words_as_lyrics, self.target, self.save, gap=10
+            self.notice,
+            self.undo,
+            self.redo,
+            self.reset,
+            self.save_words_as_lyrics,
+            self.target,
+            self.save,
+            gap=10,
         )
         bottom.setStretchFactor(self.notice, 1)
         split_panel, words_panel = QWidget(), QWidget()
@@ -207,6 +237,13 @@ class EditorPage(FileDrop, QWidget):
         self.open_words.clicked.connect(self.choose_words)
         self.save_words_as_lyrics.clicked.connect(self.write_lyrics)
         self.reset.clicked.connect(self.undo_all)
+        self.step_timer.timeout.connect(self.remember_step)
+        self.view.cropped.connect(self.show_changes)
+        self.undo.clicked.connect(self.undo_step)
+        self.redo.clicked.connect(self.redo_step)
+        QShortcut(QKeySequence("Ctrl+Z"), self, self.undo_step)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self.redo_step)
+        QShortcut(QKeySequence("Ctrl+Y"), self, self.redo_step)
         QShortcut(QKeySequence("T"), self, lambda: self.mode != EDIT and self.add_mark.click())
         QShortcut(QKeySequence("Space"), self, self.toggle.click)
         self.save.clicked.connect(self.save_or_cancel)
@@ -277,6 +314,7 @@ class EditorPage(FileDrop, QWidget):
             self.listening.start(lambda *known: find_beats(*known[:2]), self.file, self.known_bpm)
         self.show_position(0)
         self.show_marks()
+        self.steps.start(self.look())
 
     def refuse(self, problem: str) -> None:
         self.release()
@@ -290,6 +328,8 @@ class EditorPage(FileDrop, QWidget):
         self.video_player.setSource(QUrl())
         self.song_player.close()
         self.file = None
+        self.trim_bar.reset(0)
+        self.steps.start(None)
         self.refresh_controls()
 
     # Playing
@@ -374,6 +414,61 @@ class EditorPage(FileDrop, QWidget):
         self.seek(0)
         self.view.turn(0)
         self.edit_panel.reset()
+
+    # Undoing step by step
+
+    def look(self) -> Look:
+        return Look(
+            (self.trim_bar.start, self.trim_bar.end),
+            self.edit_panel.speed,
+            self.edit_panel.volume,
+            self.edit_panel.shape,
+            QRectF(self.view.crop_box.box),
+            self.view.quarter_turns,
+            list(self.parts.marks),
+            list(self.words.marks),
+            list(self.hidden_cues),
+            self.has_new_cues,
+        )
+
+    def remember_step(self) -> None:
+        self.step_timer.stop()
+        sliders = (self.edit_panel.speed_slider, self.edit_panel.volume_slider, self.cue_slider)
+        if self.trim_bar.held != "" or any(slider.isSliderDown() for slider in sliders):
+            self.step_timer.start()
+        elif self.steps.current:
+            self.steps.add(self.look())
+        self.refresh_steps()
+
+    def undo_step(self) -> None:
+        self.remember_step()
+        if self.steps.earlier:
+            self.bring_back(self.steps.undo())
+
+    def redo_step(self) -> None:
+        self.remember_step()
+        if self.steps.later:
+            self.bring_back(self.steps.redo())
+
+    def bring_back(self, look: Look) -> None:
+        self.trim_bar.start, self.trim_bar.end = look.kept
+        self.view.turn(look.quarter_turns)
+        self.edit_panel.restore(look.speed, look.volume, look.shape)
+        self.view.crop_box.box = QRectF(look.crop_box)
+        self.view.crop_box.update()
+        self.hidden_cues, self.has_new_cues = list(look.hidden_cues), look.has_new_cues
+        self.parts.fill(look.parts)
+        self.words.fill(look.words)
+        self.show_position(self.media.position())
+        self.show_marks()
+        # The controls may round a little, which isn't a new step.
+        self.steps.current = self.look()
+        self.refresh_steps()
+
+    def refresh_steps(self) -> None:
+        can_change = self.file is not None and not self.saving.is_running
+        self.undo.setVisible(can_change and bool(self.steps.earlier))
+        self.redo.setVisible(can_change and bool(self.steps.later))
 
     def edit(self) -> Edit:
         return Edit(
@@ -680,6 +775,8 @@ class EditorPage(FileDrop, QWidget):
         split = f"Save {parts} parts" if parts > 1 else "Save parts"
         label = {EDIT: "Save as new file", SPLIT: split, WORDS: words}[self.mode]
         self.save.setText("Cancel" if is_saving else label)
+        self.refresh_steps()
+        self.step_timer.start()
 
     def refresh_marking(self) -> None:
         for button in (self.start_here, self.end_here):
@@ -746,4 +843,5 @@ def with_cue_points(file: Path, words: list[Mark]) -> list[Mark]:
 def load(file: Path, report: Callable[[object], None], _: Event) -> object:
     seconds = read_length(file)
     report((seconds, read_chapters(file), with_cue_points(file, read_words(file))))
-    return read_wave(file, seconds, WAVE_COLUMNS)
+    columns = min(round(seconds * WAVE_COLUMNS_PER_SECOND), MOST_WAVE_COLUMNS)
+    return read_wave(file, seconds, columns)

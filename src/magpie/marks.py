@@ -58,6 +58,15 @@ def with_numbered_cue_points(marks: list[Mark]) -> list[Mark]:
     return in_order([*(mark for mark in marks if not mark.is_found), *cue_points])
 
 
+def cut_marks(marks: list[Mark], start: float, end: float) -> list[Mark]:
+    """The lines that are still there after cutting, at their new times."""
+    kept = [m for m in marks if (m.end or m.seconds + 0.01) > start and m.seconds < end]
+    return [
+        replace(m, seconds=max(m.seconds - start, 0), end=m.end and min(m.end, end) - start)
+        for m in kept
+    ]
+
+
 def parse_clock(text: str) -> float | None:
     found = CLOCK.search(text)
     if not found:

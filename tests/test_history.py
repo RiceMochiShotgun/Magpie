@@ -1,3 +1,4 @@
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from zipfile import ZipFile
@@ -7,6 +8,7 @@ from helpers import wait_until
 from PySide6.QtGui import QPixmap
 
 from magpie import history_page
+from magpie.ffmpeg import ffmpeg
 from magpie.files import SavedFile
 from magpie.history_page import HistoryPage
 
@@ -86,3 +88,26 @@ def test_finished_downloads_are_packed(
     wait_until(lambda: not page.packing.is_running)
     with ZipFile(tmp_path / "all.zip") as archive:
         assert sorted(archive.namelist()) == ["one.mp3", "two.mp3"]
+
+
+def test_search_looks_at_names_and_tags(open_page: Callable, tmp_path: Path) -> None:
+    page = open_page()
+    add(page, tmp_path / "one.mp3", tmp_path / "two.mp4", tmp_path / "gone.mp3")
+    (tmp_path / "gone.mp3").unlink()
+    make = [ffmpeg(), "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1"]
+    subprocess.run([*make, "-metadata", "artist=Someone", str(tmp_path / "one.mp3")], check=True)
+
+    def shown() -> list[str]:
+        return [item.card().title for item in page.view.shown_items()]
+
+    page.search.setText("someone")
+    wait_until(lambda: shown() == ["one"])
+    page.view.selectAll()
+    page.search.setText("")
+    assert [item.file.name for item in page.view.selected_items()] == ["one"]
+    page.choose_kind("Videos")
+    assert shown() == ["two"]
+    # Hidden files must not be renamed or packed along.
+    assert not page.view.selected_items()
+    page.choose_kind("Missing files")
+    assert shown() == ["gone"]
